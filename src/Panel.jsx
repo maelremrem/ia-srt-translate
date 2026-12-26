@@ -1,43 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { range, terms, engines } from "./studio";
 import { plainText } from "./srt";
-export function Player({ cues, values }) {
-  const [url, set] = useState(""),
-    [time, seek] = useState(0);
-  useEffect(
-    () => () => {
-      if (url) URL.revokeObjectURL(url);
-    },
-    [url],
-  );
-  const i = cues.findIndex((c) => {
-    const [a, b] = range(c);
-    return time >= a && time < b;
-  });
-  return (
-    <details>
-      <summary>Prévisualisation vidéo</summary>
-      <input
-        type="file"
-        accept="video/*"
-        aria-label="Vidéo locale"
-        onChange={(e) => {
-          if (e.target.files[0]) set(URL.createObjectURL(e.target.files[0]));
-        }}
-      />
-      {url && (
-        <div className="screen">
-          <video
-            controls
-            src={url}
-            onTimeUpdate={(e) => seek(e.target.currentTime)}
-          />
-          {i >= 0 && <div>{plainText(values?.[i] || cues[i].text)}</div>}
-        </div>
-      )}
-    </details>
-  );
-}
 export function Settings({ prefs, setPrefs, cues, busy }) {
   const bind = (k) => ({
     value: prefs[k],
@@ -64,7 +27,8 @@ export function Settings({ prefs, setPrefs, cues, busy }) {
           </option>
         ))}
       </select>
-      {prefs.engine === "ollama" ? (
+      <label><input type="checkbox" {...check("refine")}/> Seconde passe via Ollama local</label>
+      {prefs.engine === "ollama"||prefs.refine ? (
         <>
           <p className="hint">
             Service local requis sur 127.0.0.1:11434 avec accès autorisé depuis

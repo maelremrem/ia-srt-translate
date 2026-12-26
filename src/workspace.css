@@ -1,0 +1,40 @@
+[hidden]{display:none!important}
+nav,.bar,.preview-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+nav button,.bar button,.bar .fileButton,.preview-actions select,.bar input,.bar select,.fileButton,.cue-id,.settings details select,.header-actions select{
+ color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:5px;font:inherit;font-size:12px;padding:8px 10px;display:inline-flex;align-items:center;gap:5px;max-width:100%;min-width:0}
+.bar svg,nav svg{width:15px;height:15px}
+.bar button:hover:not(:disabled),.fileButton:hover,.cue-id:hover,nav button:hover{border-color:var(--accent)}
+.bar button[aria-pressed=true],nav button[aria-pressed=true],button[aria-pressed=true].reset-cue{background:var(--soft);color:var(--accent);border-color:var(--accent)}
+nav button{background:transparent;border-color:transparent;font-size:14px;font-weight:650;padding:8px 14px}
+.shelf{padding:24px;min-height:320px}
+.shelf h2{margin:0 auto 0 0;font:600 28px 'Barlow Condensed';text-transform:uppercase}
+.shelf .bar{margin:10px 0}
+.libraryGrid,.variants{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(255px,100%),1fr));gap:16px;margin-block:20px}
+article{border:1px solid var(--line);background:var(--surface);padding:14px;border-radius:8px;overflow-wrap:anywhere}
+.poster{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;background:linear-gradient(140deg,#433226,#12110f);border:0;border-radius:5px;color:#edb56b;font:600 20px "Barlow Condensed";width:100%;aspect-ratio:16/9;overflow:hidden;padding:0}
+.poster img{width:100%;height:100%;object-fit:cover}
+.shelf article p,.modelLine span{color:var(--muted);font-size:12px}
+.modelLine{padding-block:10px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.modelLine b{margin-right:auto}
+.cut,.project{padding:11px 20px;border-bottom:1px solid var(--line)}
+.project b{margin-right:auto;overflow-wrap:anywhere}
+.cut .bar{font-size:12px}
+.cut .screen{margin:8px auto;max-width:850px}
+.cut .screen video{max-height:34vh}
+.cut .screen:fullscreen,.cut .screen:fullscreen video{max-width:none;max-height:none;height:100%;object-fit:contain}
+.cut .screen:fullscreen div{font-size:4vh}
+.bar input[type=number]{width:89px;font-family:monospace}
+.strip{position:relative;overflow:hidden;background:repeating-linear-gradient(90deg,#2c2823 0 1px,#141312 1px 5%);height:78px;margin:10px auto;border-radius:5px;touch-action:none}
+.strip canvas{width:100%;height:40px;cursor:crosshair}
+.strip span{position:absolute;background:#fff;top:0;height:100%;width:1px;pointer-events:none}
+.strip .block{position:absolute;bottom:5px;display:flex;align-items:center;justify-content:center;min-width:4px;height:29px;overflow:hidden;white-space:nowrap;cursor:grab;color:#eee0d5;font:12px monospace;background:#574837;user-select:none;border:1px solid #16130e;border-radius:4px}
+.strip .block.focus{background:#edb56b;color:#1b1208}
+.strip i{position:absolute;top:0;height:100%;width:min(9px,35%);background:#0003;cursor:ew-resize}
+.strip i:first-child{left:0}.strip i:last-child{right:0}
+.picked td:first-child{box-shadow:inset 3px 0 var(--accent)}
+.cue-id{color:var(--accent);padding:3px 6px;font-size:11px;overflow-wrap:anywhere}
+.tools .bar input{display:block;width:100%;margin:4px 0}
+.fileButton{cursor:pointer}
+.preview{position:static}
+.settings details select{width:100%}
+@media(max-width:900px){.top{flex-wrap:wrap;gap:10px}nav{order:3;width:100%;justify-content:center}nav button{padding:6px 9px}.cut,.project,.shelf{padding:10px}.preview-head{flex-wrap:wrap}.bar button,.bar .fileButton{padding:7px;font-size:11px}.preview-actions{margin-left:0}.top .local{display:none}}

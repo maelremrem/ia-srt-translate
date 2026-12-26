@@ -11,6 +11,7 @@ const seconds = (t) =>
     .split(":")
     .reduce((n, v) => n * 60 + Number(v), 0);
 function separated(a, b) {
+  if(b.scene)return true;
   const previous = a?.time?.match(/\d{2,}:\d{2}:\d{2}[,.]\d{3}/g);
   const next = b?.time?.match(/\d{2,}:\d{2}:\d{2}[,.]\d{3}/g);
   return (

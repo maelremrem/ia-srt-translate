@@ -1,3 +1,4 @@
+import {Resvg} from '@resvg/resvg-js';
 import {defineConfig} from 'vite';
 import react from '@vitejs/plugin-react';
 import {readdirSync, mkdirSync, copyFileSync, writeFileSync, readFileSync} from 'node:fs';
@@ -18,6 +19,7 @@ const runtime = () => ({
     const out='dist';
     mkdirSync(join(out,'ort'),{recursive:true});
     for(const f of readdirSync(ortDir).filter(f=>/^ort-wasm-simd-threaded(?:\.jsep)?\.(?:wasm|mjs)$/.test(f)))copyFileSync(join(ortDir,f),join(out,'ort',f));
+    for(const width of [192,512])writeFileSync(join(out,'icon'+width+'.png'),new Resvg(readFileSync('public/favicon.svg'),{fitTo:{mode:'width',value:width}}).render().asPng());
     const files=readdirSync(out,{recursive:true,withFileTypes:true}).filter(x=>x.isFile()&&x.name!=='sw.js').map(x=>join(x.parentPath||x.path,x.name).replace(/^dist\//,'')).sort();
     const version=createHash('sha256');for(const file of files)version.update(readFileSync(join(out,file)));
     const cache='subctrl-shell-'+version.digest('hex').slice(0,12);

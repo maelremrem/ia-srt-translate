@@ -1,4 +1,8 @@
-import { Settings, Player } from "./Panel";
+import {Timeline,decode} from './Timeline'
+import {Library,Models} from './Library'
+import {projects,write,checkpoint,drop,imported} from './projects'
+import {retime,spliceCue,serialize,speakers,lookupMemory} from './edit'
+import { Settings } from "./Panel";
 import { cacheId, parseFile, issues, engines } from "./studio";
 import React, { useState, useRef, useEffect, useMemo } from "react";
 import { createRoot } from "react-dom/client";
@@ -55,6 +59,7 @@ import "@fontsource/barlow-condensed/600.css";
 import "@fontsource/barlow-condensed/700.css";
 import "@fontsource-variable/manrope";
 import "./style.css";
+import "./workspace.css";
 const cacheName = "subctrl-models-v1";
 const pageSize = 50;
 function save(blob, name) {
@@ -185,6 +190,151 @@ function App() {
   const cues = file?.cues || [],
     selected = targets.filter((t) => t !== source),
     view = selected.includes(active) ? active : selected[0] || "";
+ const [area,navigate]=useState('studio'),[id,setId]=useState(()=>crypto.randomUUID()),[index,selectIndex]=useState(0),[media,setMedia]=useState(null),[format,setFormat]=useState('srt'),[fps,setFps]=useState(25),[audioLang,setAudioLang]=useState(''),[diarize,setDiarize]=useState(false),[alternate,setAlternate]=useState('m2m'),[choices,setChoices]=useState([]),[message,notify]=useState(''),[install,setInstall]=useState(null)
+ const history=useRef({past:[],future:[]}),job=useRef(0)
+ const snapshot={version:1,id,file,source,targets,results,files,prefs,mode}
+ const locked=(i,lang=view)=>cues[i]?.locks?.includes(lang)
+ function record(){
+ const h=history.current
+ h.past=[...h.past.slice(-49),{file,results,index}]
+ h.future=[]
+ }
+ function travel(from,to){
+ const h=history.current,x=h[from].pop()
+ if(!x)return
+ h[to].push({file,results,index});setFile(x.file);setResults(x.results);choose(x.index);setChoices([]);clearStatus()
+ }
+ const undo=()=>travel('past','future'),redo=()=>travel('future','past')
+ function choose(i){
+ selectIndex(i);setPage(Math.floor(i/pageSize));setFilter('all');setQuery('')
+ }
+ function metadata(values){setFile(f=>({...f,...values}))}
+ function edit(op,i,x,y){
+ if(busy)return
+ try{
+ let next
+ if(op==='time')next={file:{...file,cues:retime(cues,i,x,y)},results}
+ else if(op==='meta')next={file:{...file,cues:cues.map((c,j)=>i===j?{...c,...x}:c)},results}
+ else next=spliceCue(file,results,i,op==='merge',x)
+ record();setFile(next.file);setResults(next.results);setChoices([]);clearStatus();choose(i)
+ }catch(e){setError(e.message)}
+ }
+ function setText(i,text){
+ if(locked(i))return
+ if(!busy)record()
+ setResults(r=>updateCue(r,view,i,text,cues.length))
+ }
+ function sceneBatch(indices){
+ const marks=new Set(indices)
+ record();metadata({cues:cues.map((c,i)=>marks.has(i)?{...c,scene:true}:c)})
+ }
+ function clearEdit(){
+ job.current++;setMedia(null);selectIndex(0);setChoices([]);notify('');history.current={past:[],future:[]}
+ }
+ function openProject(p){
+ ++importId.current;clearEdit();setFile(p.file);setFiles(p.files||[]);setId(p.id||crypto.randomUUID())
+ setResults(p.results);setSource(p.source);setPrefs({...defaults,...p.prefs});setTargets(p.targets);setMode(p.mode);setActive('');setDraft(null)
+ resetView();clearStatus();navigate('studio')
+ }
+ function fresh(){
+ ++importId.current;clearEdit();setFile(null);setFiles([]);setId(crypto.randomUUID());setSource('');setPrefs(defaults);resetResults();resetView();setDraft(null);navigate('studio')
+ }
+ function downloadProject(p){
+ save(new Blob([JSON.stringify(p)],{type:'application/json'}),baseName(p.file.name)+'.subctrl')
+ }
+ async function go(next){
+ if(busy&&area!==next)return
+ if(file&&next==='library'){
+ try{await write(snapshot)}catch(e){setError(e.message);return}
+ }
+ navigate(next);setCacheOpen(false);refreshCache()
+ }
+ function remember(){
+ checkpoint(snapshot).then(()=>notify('Version enregistrée')).catch(e=>setError(e.message))
+ }
+ async function memory(){
+ try{
+ const rows=lookupMemory(await projects(),snapshot,view)
+ const n=countTranslated(rows)-countTranslated(results[view])
+ if(n>0){record();setResults({...results,[view]:rows})}
+ notify(n+' correspondance(s) exacte(s) ajoutée(s).')
+ }catch(e){setError(e.message)}
+ }
+ useEffect(()=>{
+ const handle=e=>{e.preventDefault();setInstall(e)}
+ window.addEventListener('beforeinstallprompt',handle)
+ return ()=>window.removeEventListener('beforeinstallprompt',handle)
+ },[])
+ useEffect(()=>{
+ const hot=e=>{
+ if(!file||area!=='studio'||busy||e.target.closest('input,textarea,select,[contenteditable]')||!(e.ctrlKey||e.metaKey))return
+ const k=e.key.toLowerCase()
+ if(k==='z'||k==='y'){e.preventDefault();if(k==='y'||e.shiftKey)redo();else undo()}
+ }
+ window.addEventListener('keydown',hot);return()=>window.removeEventListener('keydown',hot)
+ })
+ useEffect(()=>()=>{if(media?.url)URL.revokeObjectURL(media.url)},[media?.url])
+ useEffect(()=>{setChoices([])},[index,view])
+ async function linkMedia(f){
+ const token=++job.current
+ const item={file:f,url:URL.createObjectURL(f),notice:'Décodage audio…'}
+ setMedia(item)
+ try{const audio=await decode(f);if(token===job.current)setMedia({...item,audio,notice:''})}
+ catch{if(token===job.current)setMedia({...item,notice:'Piste audio illisible. Essayez un fichier WAV.'})}
+ }
+ function extra(data,onDone){
+ const w=new Worker(new URL('./translate.worker.js',import.meta.url),{type:'module'})
+ worker.current=w
+ setBusy(true);clearStatus();setStatus('Initialisation…')
+ const close=()=>{w.terminate();worker.current=null;setBusy(false);refreshCache()}
+ w.onerror=e=>{close();setError(e.message||'Erreur du moteur');setStatus('')}
+ w.onmessage=({data:d})=>{
+ if(w!==worker.current)return
+ if(d.type==='download')setStatus(d.file+' · '+Math.round(d.progress)+' %')
+ if(d.type==='speechProgress'){setStatus(d.phase==='whisper'?'Transcription · '+d.count+' segments':'Repérage des voix');setProgress(d.progress)}
+ if(d.type==='error'){close();setStatus('');setError(d.message)}
+ if(['transcript','complete'].includes(d.type)){close();setStatus('');onDone(d)}
+ if(d.type==='cue')onDone(d)
+ }
+ w.postMessage(data,data.audio?[data.audio.buffer]:[])
+ }
+ async function transcribe(f){
+ if(!f||busy)return
+ const token=++job.current
+ setBusy(true);clearStatus();setStatus('Décodage audio…')
+ try{
+ const audio=await decode(f)
+ if(token!==job.current)return
+ const peaks=audio.slice()
+ extra({audio,language:audioLang,diarize},d=>{
+ if(d.type!=='transcript')return
+ const name=f.name.replace(/\.[^.]+$/,'')+'.srt'
+ openProject({file:{name,cues:d.cues,original:d.cues.map(c=>c.text)},results:{},source:d.lang,targets:targets.some(t=>t!==d.lang)?targets.filter(t=>t!==d.lang):[d.lang==='en'?'fr':'en'],prefs,mode})
+ setMedia({file:f,url:URL.createObjectURL(f),audio:peaks})
+ if(d.warning)setError(d.warning)
+ })
+ }catch{if(token===job.current){setBusy(false);setStatus('');setError('Décodage impossible. Essayez WAV ou MP3.')}}
+ }
+ function compare(){
+ const i=index
+ setChoices([])
+ const run=(engine,next)=>extra({...prefs,engine,refine:false,source,targets:[view],texts:cues.map(c=>c.text),times:cues.map(c=>c.time),scenes:cues.map(c=>c.scene),mode,device,existing:{[view]:cues.map((_,j)=>i===j?'':'skip')}},d=>{
+ if(d.type==='cue')setChoices(rows=>[...rows,{engine,text:d.text,i,lang:view}])
+ if(d.type==='complete'&&next)next()
+ })
+ run(engine,()=>run(alternate))
+ }
+ function downloadModel(key){
+ extra({downloadModel:key},()=>setStatus('Téléchargement terminé'))
+ }
+ function exportTrack(lang){
+ try{
+ const rows=lang?results[lang]:cues.map(c=>c.text)
+ const data=serialize(format,cues,rows,lang||source,fps)
+ save(new Blob([data],{type:'text/plain;charset=utf-8'}),baseName(file.name)+'.'+(lang||'original')+'.'+format)
+ }catch(e){setError(e.message)}
+ }
+
   const report = useMemo(() => {
     const variants = new Map();
     for (const [i, c] of cues.entries()) {
@@ -209,7 +359,7 @@ function App() {
       await refreshCache();
     })().catch((e) => setError(e.message));
   }
-  function switchTo(item, batch = false) {
+  function switchTo(item, batch = false) {clearEdit();
     setFiles((old) => [
       ...old.filter((x) => x !== item),
       { file, source, targets, results },
@@ -224,11 +374,12 @@ function App() {
   useEffect(() => {
     if (!file) return;
     const saveDraft = () => {
+      write(snapshot).then(()=>setStorageError(false)).catch(()=>setStorageError(true))
       try {
         localStorage.setItem(
           "subctrl-project",
           JSON.stringify({
-            file,
+            id, version:1, file,
             source,
             targets,
             results,
@@ -248,7 +399,7 @@ function App() {
       clearTimeout(timer);
       window.removeEventListener("pagehide", saveDraft);
     };
-  }, [file, source, targets, results, files, prefs, mode]);
+  }, [id,file, source, targets, results, files, prefs, mode]);
   useEffect(() => {
     if (auto && !busy) {
       if (!source || !sourceValid || !selected.length) {
@@ -336,7 +487,7 @@ function App() {
     try {
       const parsed = parseFile(raw),
         lang = detectLanguage(parsed);
-      setFile({ name, cues: parsed, original: parsed.map((c) => c.text) });
+      clearEdit();setId(crypto.randomUUID());setFiles([]);setPrefs({...prefs,gloss:""});setFile({ name, cues: parsed, original: parsed.map((c) => c.text) });
       setSource(lang);
       setTargets((v) => {
         const keep = v.filter((t) => t !== lang);
@@ -352,6 +503,11 @@ function App() {
     if (!list.length || busy) return;
     const id = ++importId.current;
     try {
+      if(list.length===1){
+        const f=list[0]
+        if(/\.subctrl$/i.test(f.name)){const p=imported(await f.text());if(id===importId.current)openProject(p);return}
+        if(!/\.(srt|vtt|ass)$/i.test(f.name)&&(/^(video|audio)\//.test(f.type)||/\.(wav|mp3|mp4|mov|m4a|webm|flac)$/i.test(f.name)))return transcribe(f)
+      }
       const items = await Promise.all(
         [...list].map(async (f) => {
           const bytes = await f.arrayBuffer(),
@@ -384,11 +540,11 @@ function App() {
   }
   function changeSource(index, text) {
     if (busy || cues[index].text === text) return;
-    const next = cues.map((c, i) => (i === index ? { ...c, text } : c));
+    record();setChoices([]);const next = cues.map((c, i) => (i === index ? { ...c, text } : c));
     setFile((f) => ({ ...f, cues: next }));
     setResults((r) =>
       affectedCues(cues, next, index, mode).reduce(
-        (result, i) => invalidateCue(result, i),
+        (result, i) => Object.fromEntries(Object.entries(invalidateCue(result,i)).map(([t,list])=>[t,locked(i,t)?result[t]:list])),
         r,
       ),
     );
@@ -400,12 +556,12 @@ function App() {
     );
     clearStatus();
   }
-  function stop() {
+  function stop() {job.current++;
     setAuto(false);
     worker.current?.terminate();
     worker.current = null;
     setBusy(false);
-    setStatus("Traduction arrêtée · segments conservés.");
+    setStatus("Traitement arrêté · segments conservés.");
     refreshCache();
   }
   function start(restart = false, only = null, benchmark = false) {
@@ -422,7 +578,7 @@ function App() {
           }
         : restart
           ? Object.fromEntries(
-              Object.entries(results).filter(([t]) => !selected.includes(t)),
+              Object.entries(results).map(([t,v])=>[t,selected.includes(t)?v.map((text,i)=>locked(i,t)?text:""):v]),
             )
           : results;
     const work = createWork(
@@ -431,7 +587,8 @@ function App() {
       cues.map((c) => c.text),
       existing,
     );
-    if (!work.length) return;
+    if (!work.length){setStatus("Tous les segments sont verrouillés.");return}
+    if(!benchmark)record();
     if (restart) setResults(existing);
     clearStatus();
     setBusy(true);
@@ -501,6 +658,7 @@ function App() {
           );
           if (follow.current) setActive(d.target);
           break;
+        case "revision":setStatus("Révision Ollama · "+(d.index+1));break;
         case "complete":
           if (!benchmark && d.changes?.length)
             setResults((old) => {
@@ -560,39 +718,16 @@ function App() {
       texts: (benchmark ? cues.slice(0, 3) : cues).map((c) => c.text),
       device,
       existing,
-      times: cues.map((c) => c.time),
+      times: cues.map((c) => c.time),scenes:cues.map(c=>c.scene),
       mode,
     });
   }
   const filename = (t) => baseName(file.name) + "." + t + ".srt";
-  function exportOne(t) {
-    try {
-      if (!complete.includes(t)) throw new Error("Traduction incomplète.");
-      save(
-        new Blob([serializeSrt(cues, results[t])], {
-          type: "text/plain;charset=utf-8",
-        }),
-        filename(t),
-      );
-    } catch (e) {
-      setError(e.message);
-    }
-  }
-  function exportSource() {
-    try {
-      save(
-        new Blob([serializeSrt(cues)], { type: "text/plain;charset=utf-8" }),
-        baseName(file.name) + ".original.srt",
-      );
-    } catch (e) {
-      setError(e.message);
-    }
-  }
   async function exportZip() {
     try {
       const zip = new JSZip();
       complete.forEach((t) =>
-        zip.file(filename(t), serializeSrt(cues, results[t])),
+        zip.file(filename(t).replace(/srt$/,format), serialize(format,cues,results[t],t,fps)),
       );
       files.forEach((x, i) => {
         for (const [lang, rows] of Object.entries(x.results || {})) {
@@ -607,8 +742,8 @@ function App() {
                 baseName(x.file.name).replace(/[\\/]/g, "_") +
                 "." +
                 lang +
-                ".srt",
-              serializeSrt(x.file.cues, rows),
+                "."+format,
+              serialize(format,x.file.cues,rows,lang,fps),
             );
         }
       });
@@ -630,7 +765,9 @@ function App() {
             </span>
             Sub<span>CTRL</span>
           </a>
+          <nav>{[['studio','Studio'],['library','Bibliothèque'],['models','Modèles']].map(([key,title])=><button key={key} aria-pressed={key===area} disabled={busy} onClick={()=>go(key)}>{title}</button>)}</nav>
           <div className="header-actions">
+          {install&&<button className="secondary" onClick={()=>{install.prompt();setInstall(null)}}>Installer</button>}
             <span className="local">
               <span className="dot" /> 100 % local
             </span>
@@ -639,7 +776,7 @@ function App() {
               title="Cache des modèles"
               aria-label="Cache des modèles"
               onClick={() => {
-                setCacheOpen(!cacheOpen);
+                if(area!=="studio")navigate("studio");setCacheOpen(!cacheOpen);
                 refreshCache();
               }}
             >
@@ -666,7 +803,10 @@ function App() {
         </div>
       </header>
       <main>
-        <section className="intro">
+        {area==='library'&&<Library open={openProject} newFile={fresh} download={downloadProject} current={id} remove={key=>{if(key===id){fresh();navigate('library')}if(key===id||draft?.id===key){localStorage.removeItem("subctrl-project");setDraft(null)}}}/>}
+        {area==='models'&&<Models {...{stats,busy,removeModel,inventory,status,stop,error}} download={downloadModel} select={engine=>{setPrefs({...prefs,engine});navigate('studio')}}/>}
+        <div hidden={area!=='studio'}>
+        {!file&&<section className="intro">
           <div className="intro-copy">
             <h1>
               Traduisez vos <span>sous-titres.</span>
@@ -681,7 +821,7 @@ function App() {
               <Captions size={58} strokeWidth={1.2} />
             </div>
           </div>
-        </section>
+        </section>}
         {cacheOpen && (
           <section className="card cache">
             <div>
@@ -726,7 +866,7 @@ function App() {
             <input
               type="file"
               multiple
-              accept=".srt,.vtt,.ass,application/x-subrip"
+              accept=".srt,.vtt,.ass,.subctrl,audio/*,video/*,application/x-subrip"
               ref={input}
               hidden
               onChange={(e) => {
@@ -737,7 +877,7 @@ function App() {
             {!file ? (
               <button
                 className={"drop " + (drag ? "drag" : "")}
-                onClick={() => input.current.click()}
+                disabled={busy} onClick={() => input.current.click()}
                 onDragOver={(e) => {
                   e.preventDefault();
                   setDrag(true);
@@ -752,8 +892,8 @@ function App() {
                 <span className="upload-icon">
                   <Upload size={23} />
                 </span>
-                <strong>Déposez vos sous-titres</strong>
-                <small>SRT, VTT ou ASS · sélection multiple</small>
+                <strong>Déposez vos sous-titres ou un média</strong>
+                <small>SRT, VTT, ASS, .subctrl · audio ou vidéo</small>
               </button>
             ) : (
               <div className="file-loaded">
@@ -771,36 +911,28 @@ function App() {
                   onClick={() => {
                     if (
                       !confirm(
-                        "Fermer le projet et supprimer sa sauvegarde locale ?",
+                        "Fermer le projet ? Il restera dans la bibliothèque.",
                       )
                     )
                       return;
-                    ++importId.current;
-                    setFiles([]);
-                    setFile(null);
-                    setDraft(null);
-                    localStorage.removeItem("subctrl-project");
-                    resetResults();
-                    resetView();
+                    write(snapshot).then(fresh).catch(e=>setError(e.message));return;
                   }}
                 >
                   <X size={17} />
                 </button>
               </div>
             )}
+            {!file&&<details><summary>Transcription Whisper · audio / vidéo</summary>
+            <p className="hint">Un média à la fois. Décodage en mémoire, selon les codecs du navigateur.</p>
+            <select disabled={busy} aria-label="Langue audio" value={audioLang} onChange={e=>setAudioLang(e.target.value)}><option value="">Détection automatique</option>{Object.entries(languages).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>
+            <label><input disabled={busy} type="checkbox" checked={diarize} onChange={e=>setDiarize(e.target.checked)}/>Repérer les voix par blocs de 10 s (PyAnnote)</label>
+            <button disabled={busy} className="secondary" onClick={()=>input.current.click()}>Importer et transcrire</button></details>}
             {!file && draft && (
               <>
                 <button
                   className="secondary restart"
                   onClick={() => {
-                    setFile(draft.file);
-                    setSource(draft.source);
-                    setResults(draft.results);
-                    setTargets(draft.targets);
-                    setPrefs(draft.prefs);
-                    setMode(draft.mode);
-                    setFiles(draft.files);
-                    setDraft(null);
+                    openProject(draft);
                   }}
                 >
                   Reprendre {draft.file.name}
@@ -812,7 +944,7 @@ function App() {
                     setDraft(null);
                   }}
                 >
-                  Effacer la sauvegarde
+                  Masquer la reprise
                 </button>
               </>
             )}
@@ -820,7 +952,7 @@ function App() {
               <p className="hint">
                 {storageError
                   ? "Stockage indisponible. Exportez avant de fermer."
-                  : "Sauvegarde automatique locale · dernier projet"}
+                  : "Sauvegarde locale · bibliothèque"}
               </p>
             )}
             {files.map((x, i) => (
@@ -838,7 +970,7 @@ function App() {
                   : ""}
               </button>
             ))}
-            {!file && (
+            {!file && !busy && (
               <button
                 className="link-button"
                 onClick={() => attach("exemple.srt", demo)}
@@ -857,7 +989,7 @@ function App() {
                 disabled={busy}
                 value={source}
                 onChange={(e) => {
-                  setSource(e.target.value);
+                  if(Object.keys(results).length&&!confirm("Changer de langue effacera les traductions, y compris les verrouillages. Continuer ?"))return;clearStatus();history.current={past:[],future:[]};if(file)metadata({cues:cues.map(c=>({...c,locks:[]}))});setSource(e.target.value);
                   setTargets((t) => t.filter((x) => x !== e.target.value));
                   resetResults();
                 }}
@@ -1017,7 +1149,7 @@ function App() {
                 onClick={() => {
                   if (
                     window.confirm(
-                      "Relancer toutes les traductions sélectionnées ? Les corrections manuelles de ces langues seront remplacées.",
+                      "Relancer toutes les traductions sélectionnées ? Les traductions non verrouillées seront remplacées.",
                     )
                   )
                     start(true);
@@ -1065,16 +1197,17 @@ function App() {
                     ? cues.length +
                       " segments · " +
                       changed +
-                      " modifié(s) · timecodes conservés"
+                      " modifié(s)"
                     : "Importez des sous-titres pour commencer."}
                 </p>
               </div>
               <div className="preview-actions">
+              {file&&<><select aria-label="Format d’export" value={format} onChange={e=>setFormat(e.target.value)}>{['srt','vtt','ass','fcpxml'].map(f=><option key={f} value={f}>{f.toUpperCase()}</option>)}</select>{format==='fcpxml'&&<select aria-label="Cadence" value={fps} onChange={e=>setFps(+e.target.value)}>{[24,25,30,50,60].map(f=><option key={f} value={f}>{f} fps</option>)}</select>}</>}
                 {file && (
                   <button
                     className="secondary"
                     disabled={!sourceValid}
-                    onClick={exportSource}
+                    onClick={()=>exportTrack(null)}
                   >
                     <Download size={16} /> Original
                   </button>
@@ -1121,8 +1254,32 @@ function App() {
               </div>
             ) : (
               <>
+<div className="bar project">
+<b>{file.title||file.name}</b>
+<button onClick={remember}>Enregistrer une version</button>
+<button onClick={()=>downloadProject(snapshot)}>Exporter .subctrl</button>
+{message&&<small>{message}</small>}
+</div>
+<Timeline {...{cues,index,choose,media,busy,edit,undo,redo,metadata,sceneBatch}} setMedia={linkMedia} values={results[view]} history={{undo:history.current.past.length,redo:history.current.future.length}}/>
+<div className="tools">
+<details><summary>Film et personnages</summary>
+<div className="bar">
+{[['title','Titre'],['series','Série'],['season','Saison'],['episode','Épisode']].map(([key,label])=><label key={key}>{label}<input disabled={busy} value={file[key]||''} onChange={e=>metadata({[key]:e.target.value})}/></label>)}
+<label>Personnage · {index+1}<input disabled={busy} list="names" key={index+'-'+cues[index].speaker} defaultValue={cues[index].speaker||''} onBlur={e=>{if(e.target.value!==(cues[index].speaker||''))edit('meta',index,{speaker:e.target.value})}}/></label>
+<datalist id="names">{speakers(cues).map(v=><option key={v}>{v}</option>)}</datalist>
+<button disabled={busy||!file.series||!source||!view} onClick={memory}>Réutiliser les traductions verrouillées de la série</button>
+</div>
+<p className="hint">{speakers(cues).join(' · ')}</p>
+</details>
+<details><summary>Comparer les modèles</summary>
+<div className="bar">{engines[engine].label} + <select value={alternate} onChange={e=>setAlternate(e.target.value)}>{Object.entries(engines).map(([k,m])=><option key={k} value={k}>{m.label}</option>)}</select>
+<button disabled={busy||!sourceValid||!source||!view||engine===alternate} onClick={compare}>Comparer le segment {index+1}</button></div>
+<div className="variants">{choices.filter(c=>c.i===index&&c.lang===view).map(c=><article key={c.engine}><b>{engines[c.engine].label}</b><p dir="auto">{c.text}</p><button disabled={busy||locked(index)} className="secondary" onClick={()=>setText(index,c.text)}>Utiliser</button></article>)}</div>
+</details>
+</div>
+
                 <div className="tools">
-                  <Player key={file.name} cues={cues} values={results[view]} />
+
                   <details>
                     <summary>
                       Révision · {report.filter((r) => r.length).length} à
@@ -1150,12 +1307,12 @@ function App() {
                               " » ?",
                           )
                         )
-                          setResults((r) => ({
+                          {record();setResults((r) => ({
                             ...r,
-                            [view]: r[view].map((v) =>
+                            [view]: r[view].map((v,i) => locked(i)?v:
                               v.replaceAll(query, () => replacement),
                             ),
-                          }));
+                          }));}
                       }}
                     >
                       Tout remplacer
@@ -1258,9 +1415,9 @@ function App() {
                           const text = results[view]?.[i] || "",
                             edited = c.text !== file.original[i];
                           return (
-                            <tr key={i}>
+                            <tr key={i} className={index===i?"picked":""} onFocus={()=>selectIndex(i)}>
                               <td>
-                                <span className="cue-id">{c.id}</span>
+                                <button className="cue-id" onClick={()=>selectIndex(i)}>{c.scene?"◆ ":""}{c.id} {c.speaker}</button>
                                 <code>{c.time.split(/\s+-->\s+/)[0]}</code>
                                 <code className="endtime">
                                   {c.time.split(/\s+-->\s+/)[1]}
@@ -1281,7 +1438,7 @@ function App() {
                                 {view && source && (
                                   <button
                                     className="reset-cue"
-                                    disabled={busy || !sourceValid}
+                                    disabled={busy || !sourceValid||locked(i)}
                                     onClick={() => {
                                       if (
                                         !text ||
@@ -1322,21 +1479,11 @@ function App() {
                                         2,
                                         Math.ceil(text.length / 45),
                                       )}
-                                      value={text}
-                                      onChange={(e) =>
-                                        setResults((r) =>
-                                          updateCue(
-                                            r,
-                                            view,
-                                            i,
-                                            e.target.value,
-                                            cues.length,
-                                          ),
-                                        )
-                                      }
+                                      value={text} readOnly={!!locked(i)} onChange={e=>setText(i,e.target.value)}
                                     />
                                     {text && (
                                       <>
+                                        <button className="reset-cue" disabled={busy} aria-pressed={!!locked(i)} onClick={()=>edit('meta',i,{locks:locked(i)?c.locks.filter(k=>k!==view):[...(c.locks||[]),view]})}><Lock size={12}/>{locked(i)?"Déverrouiller":"Verrouiller"}</button>
                                         <Metric cue={c} text={text} />
                                         <small className="warning">
                                           {report[i].join(" · ")}
@@ -1401,18 +1548,18 @@ function App() {
                   <button
                     className="secondary"
                     disabled={!complete.includes(view)}
-                    onClick={() => exportOne(view)}
+                    onClick={() => exportTrack(view)}
                   >
-                    <Download size={16} /> Exporter {view?.toUpperCase()} .srt
+                    <Download size={16} /> Exporter {view?.toUpperCase()} .{format}
                   </button>
                 </div>
               </>
             )}
           </section>
         </div>
-        <footer>
+        </div><footer>
           <span>
-            SubCTRL <span className="version">v0.8.1</span>
+            SubCTRL <span className="version">v1.0.0</span>
           </span>
           <span>Traduction sur votre appareil · Aucun compte requis</span>
         </footer>
