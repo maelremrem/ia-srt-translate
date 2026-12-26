@@ -19,7 +19,7 @@ export function serializeSrt(cues, texts = cues.map(c=>c.text)) {
 export function detectLanguage(cues) {
   return iso[franc(cues.map(c=>c.text.replace(/<[^>]*>/g,'')).join(' ').slice(0,10000), {only:Object.keys(iso),minLength:35})] || '';
 }
-export function baseName(name) {return name.replace(/\.srt$/i,'') || 'subtitles';}
+export function baseName(name) {return name.replace(/\.(srt|vtt|ass)$/i,'') || 'subtitles';}
 export const demo = '1\n00:00:01,000 --> 00:00:04,000\nBonjour et bienvenue dans cette vidéo !\n\n2\n00:00:05,000 --> 00:00:08,000\nAujourd’hui, nous allons découvrir un nouveau projet.\n\n3\n00:00:09,000 --> 00:00:13,000\nMerci de nous avoir accompagnés. À bientôt !\n';
 
 export function plainText(text){return text.replace(/<[^>]*>/g,'').replace(/\n/g,' ').trim();}

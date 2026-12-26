@@ -85,3 +85,16 @@ test('short outputs fall back to individual cues; Unicode text is not lost',asyn
  assert.equal(parts.join(''),chinese);
  assert.equal(parts.length,2);
 });
+import {parseFile,options,polish,issues} from '../src/studio.js'
+import {windowFor} from '../src/context.js'
+test('VTT and ASS import',()=>{
+ assert.equal(parseFile('WEBVTT\n\n00:01.000 --> 00:02.000\nHello')[0].time,'00:00:01,000 --> 00:00:02,000')
+ assert.equal(parseFile('[Events]\nDialogue: 0,0:00:01.15,0:00:02.10,Default,,0,0,0,,Hello, world')[0].text,'Hello, world')
+})
+test('sliding window and second pass',()=>{
+ const cues=Array.from({length:30},()=>({text:'Hi.'}))
+ assert.equal(windowFor(sentenceUnits(cues),12,cues).length,21)
+ assert.equal(polish('Hello Tom','Tom=Bob',false),'Hello Bob')
+ assert.equal(options('nllb','fr-en').src_lang,'fra_Latn')
+ assert.ok(issues(contextualCues[0],'Number 2').includes('Chiffres différents'))
+})

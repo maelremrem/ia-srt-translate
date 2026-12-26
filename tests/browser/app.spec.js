@@ -112,3 +112,31 @@ test('real WASM contextual translation keeps original subtitle timing',async({pa
  let output='';for await(const chunk of stream)output+=chunk;
  expect(output.match(/\d{2}:\d{2}:\d{2},\d{3} --> \d{2}:\d{2}:\d{2},\d{3}/g)).toEqual(source.match(/\d{2}:\d{2}:\d{2},\d{3} --> \d{2}:\d{2}:\d{2},\d{3}/g));
 });
+for(const engine of ['m2m','nllb'])test('multilingual WASM '+engine,async({page})=>{
+ test.skip(!process.env.REAL_MODEL)
+ test.setTimeout(360000)
+ await page.goto('/')
+ await page.getByText('Essayer avec un fichier exemple').click()
+ await page.locator('#engine').selectOption(engine)
+ await page.getByLabel('Moteur local').selectOption('wasm')
+ await page.getByRole('button',{name:'Traduire',exact:true}).click()
+ await expect(page.locator('[role=alert], [role=status]').first()).toContainText(/terminée|interrompue/,{timeout:330000})
+ console.log(engine,await page.locator('.progress-box,.error').allTextContents(),await page.getByLabel('Traduction 1').inputValue())
+ await expect(page.getByLabel('Traduction 1')).toHaveValue(/welcome|video/i)
+ await page.getByLabel('Cache des modèles').click()
+ await page.getByRole('button',{name:/Retirer Xenova/}).click()
+ await expect(page.getByText('Cache vide')).toBeVisible()
+})
+test('resume draft and remove only one model',async({page})=>{
+ await page.goto('/')
+ await page.getByText('Essayer avec un fichier exemple').click()
+ await page.getByLabel('Traduction 1').fill('Edited')
+ await page.evaluate(async()=>{const cache=await caches.open('subctrl-models-v1');for(const id of ['one','two'])await cache.put('https://huggingface.co/Xenova/'+id+'/resolve/main/config.json',new Response('{}'))})
+ await page.reload()
+ await page.getByText('Reprendre exemple.srt').click()
+ await expect(page.getByLabel('Traduction 1')).toHaveValue('Edited')
+ await page.getByLabel('Cache des modèles').click()
+ await page.getByText(/Retirer Xenova\/one/).click()
+ await expect(page.getByText(/Retirer Xenova\/one/)).toHaveCount(0)
+ await expect(page.getByText(/Retirer Xenova\/two/)).toBeVisible()
+})
