@@ -140,3 +140,28 @@ test('resume draft and remove only one model',async({page})=>{
  await expect(page.getByText(/Retirer Xenova\/one/)).toHaveCount(0)
  await expect(page.getByText(/Retirer Xenova\/two/)).toBeVisible()
 })
+test('batch, selective retry and non-destructive benchmark',async({page})=>{
+ await page.addInitScript(()=>{
+ window.Worker=class{
+ postMessage(data){
+ for(const [index,text] of data.texts.entries())if(!data.existing.en?.[index])this.onmessage({data:{type:'cue',target:'en',index,text:'EN '+text}})
+ this.onmessage({data:{type:'complete',done:data.texts.length,elapsed:100,hits:0}})
+ }
+ terminate(){}
+ }
+ })
+ await page.goto('/')
+ await page.locator('input[multiple]').setInputFiles(['one','two'].map(name=>({name:name+'.srt',mimeType:'text/plain',buffer:Buffer.from('1\n00:00:00,000 --> 00:00:03,000\nBonjour '+name)})))
+ await page.locator('#source').selectOption('fr')
+ await page.getByText(/Traduire le lot/).click()
+ await expect(page.getByLabel('Traduction 1')).toHaveValue('EN Bonjour two')
+ await page.getByLabel('Traduction 1').fill('Manual')
+ await page.getByText('Tester le modèle sur 3 segments').click()
+ await expect(page.getByText(/Test terminé/)).toBeVisible()
+ await expect(page.getByLabel('Traduction 1')).toHaveValue('Manual')
+ page.once('dialog',d=>d.accept())
+ await page.getByRole('button',{name:'Retraduire',exact:true}).click()
+ await expect(page.getByLabel('Traduction 1')).toHaveValue('EN Bonjour two')
+ await page.getByRole('button',{name:/one.srt/}).click()
+ await expect(page.getByLabel('Traduction 1')).toHaveValue('EN Bonjour one')
+})

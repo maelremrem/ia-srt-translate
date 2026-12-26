@@ -181,10 +181,22 @@ function App() {
   const cues = file?.cues || [],
     selected = targets.filter((t) => t !== source),
     view = selected.includes(active) ? active : selected[0] || "";
-  const report = useMemo(
-    () => cues.map((c, i) => issues(c, results[view]?.[i], cues[i - 1], view)),
-    [file, results, view],
-  );
+  const report = useMemo(() => {
+    const variants = new Map();
+    for (const [i, c] of cues.entries()) {
+      const key = plainText(c.text),
+        value = results[view]?.[i]?.trim();
+      if (!value) continue;
+      if (!variants.has(key)) variants.set(key, new Set());
+      variants.get(key).add(value);
+    }
+    return cues.map((c, i) => {
+      const list = issues(c, results[view]?.[i], cues[i - 1], view);
+      if (variants.get(plainText(c.text))?.size > 1)
+        list.push("Traductions divergentes");
+      return list;
+    });
+  }, [file, results, view]);
   function removeModel(id) {
     (async () => {
       const cache = await caches.open(cacheName);
@@ -193,14 +205,14 @@ function App() {
       await refreshCache();
     })().catch((e) => setError(e.message));
   }
-  function switchTo(item) {
+  function switchTo(item, batch = false) {
     setFiles((old) => [
       ...old.filter((x) => x !== item),
       { file, source, targets, results },
     ]);
     setFile(item.file);
     setSource(item.source || source);
-    setTargets(item.targets || targets);
+    setTargets(batch ? targets : item.targets || targets);
     setResults(item.results || {});
     resetView();
     clearStatus();
@@ -243,11 +255,17 @@ function App() {
         start();
         return;
       }
-      const next = files.find((x) => !x.processed && !x.targets);
-      if (next) switchTo(next);
+      const next = files.find(
+        (x) =>
+          (!x.source || x.source === source) &&
+          selected.some(
+            (t) => !completeTranslation(x.results?.[t], x.file.cues.length),
+          ),
+      );
+      if (next) switchTo(next, true);
       else setAuto(false);
     }
-  }, [auto, busy, file]);
+  }, [auto, busy, file, results]);
   const complete = selected.filter((t) =>
     completeTranslation(results[t], cues.length),
   );
@@ -386,11 +404,12 @@ function App() {
     setStatus("Traduction arrêtée · segments conservés.");
     refreshCache();
   }
-  function start(restart = false, only = null) {
+  function start(restart = false, only = null, benchmark = false) {
     if (!source || !selected.length || !sourceValid || busy) return;
-    const chosen = only === null ? selected : [view];
-    const existing =
-      only !== null
+    const chosen = only === null && !benchmark ? selected : [view];
+    const existing = benchmark
+      ? {}
+      : only !== null
         ? {
             ...results,
             [view]: cues.map((_, i) =>
@@ -472,13 +491,14 @@ function App() {
           );
           break;
         case "cue":
+          if (benchmark) break;
           setResults((r) =>
             updateCue(r, d.target, d.index, d.text, cues.length),
           );
           if (follow.current) setActive(d.target);
           break;
         case "complete":
-          if (d.changes?.length)
+          if (!benchmark && d.changes?.length)
             setResults((old) => {
               const next = { ...old };
               for (const t of chosen) next[t] = [...(old[t] || [])];
@@ -490,7 +510,14 @@ function App() {
           if (d.elapsed)
             setStats((prev) =>
               [
-                engines[engine].label +
+                (benchmark ? "Test · " : "") +
+                  engines[engine].label +
+                  " · " +
+                  (d.backend || device) +
+                  " · " +
+                  source +
+                  " → " +
+                  chosen.join(", ") +
                   " · " +
                   (d.elapsed / 1000).toFixed(1) +
                   " s · " +
@@ -502,7 +529,11 @@ function App() {
               ].slice(0, 6),
             );
           setProgress(100);
-          setStatus("Traduction terminée");
+          setStatus(
+            benchmark
+              ? "Test terminé · voir Performances"
+              : "Traduction terminée",
+          );
           finish();
           break;
         case "error":
@@ -522,7 +553,7 @@ function App() {
       ...prefs,
       source,
       targets: chosen,
-      texts: cues.map((c) => c.text),
+      texts: (benchmark ? cues.slice(0, 3) : cues).map((c) => c.text),
       device,
       existing,
       times: cues.map((c) => c.time),
@@ -559,6 +590,24 @@ function App() {
       complete.forEach((t) =>
         zip.file(filename(t), serializeSrt(cues, results[t])),
       );
+      files.forEach((x, i) => {
+        for (const [lang, rows] of Object.entries(x.results || {})) {
+          if (
+            x.targets?.includes(lang) &&
+            completeTranslation(rows, x.file.cues.length)
+          )
+            zip.file(
+              i +
+                2 +
+                "-" +
+                baseName(x.file.name).replace(/[\\/]/g, "_") +
+                "." +
+                lang +
+                ".srt",
+              serializeSrt(x.file.cues, rows),
+            );
+        }
+      });
       save(
         await zip.generateAsync({ type: "blob" }),
         baseName(file.name) + "-translations.zip",
@@ -839,6 +888,34 @@ function App() {
                 </button>
               ))}
             </div>
+            {busy ? (
+              <button className="primary stop" onClick={stop}>
+                <X size={17} /> Arrêter
+              </button>
+            ) : (
+              <button
+                className="primary"
+                disabled={
+                  !file ||
+                  !source ||
+                  !selected.length ||
+                  !sourceValid ||
+                  !missing.length
+                }
+                onClick={() => start(false)}
+              >
+                <Languages size={19} />{" "}
+                {doneCount && missing.length
+                  ? "Compléter / reprendre"
+                  : !missing.length && selected.length
+                    ? "Traduit"
+                    : "Traduire" +
+                      (selected.length > 1
+                        ? " en " + selected.length + " langues"
+                        : "")}
+                <ArrowRight size={18} />
+              </button>
+            )}
             <div className="rule" />
             <h2>
               <Monitor size={19} /> Moteur local
@@ -920,34 +997,6 @@ function App() {
                 Complétez les segments source vides.
               </p>
             )}
-            {busy ? (
-              <button className="primary stop" onClick={stop}>
-                <X size={17} /> Arrêter
-              </button>
-            ) : (
-              <button
-                className="primary"
-                disabled={
-                  !file ||
-                  !source ||
-                  !selected.length ||
-                  !sourceValid ||
-                  !missing.length
-                }
-                onClick={() => start(false)}
-              >
-                <Languages size={19} />{" "}
-                {doneCount && missing.length
-                  ? "Compléter / reprendre"
-                  : !missing.length && selected.length
-                    ? "Traduit"
-                    : "Traduire" +
-                      (selected.length > 1
-                        ? " en " + selected.length + " langues"
-                        : "")}
-                <ArrowRight size={18} />
-              </button>
-            )}
             {!busy && doneCount > 0 && (
               <button
                 className="secondary restart"
@@ -964,7 +1013,7 @@ function App() {
                 <RefreshCw size={15} /> Tout retraduire
               </button>
             )}
-            {files.some((x) => !x.targets) && (
+            {files.length > 0 && (
               <button
                 className="secondary restart"
                 disabled={busy || !sourceValid || !source || !selected.length}
@@ -973,6 +1022,13 @@ function App() {
                 Traduire le lot · même langue source
               </button>
             )}
+            <button
+              className="link-button"
+              disabled={busy || !sourceValid || !source || !view}
+              onClick={() => start(false, null, true)}
+            >
+              Tester le modèle sur 3 segments
+            </button>
             {stats.length > 0 && (
               <details>
                 <summary>Performances · chargement inclus</summary>
@@ -1012,7 +1068,7 @@ function App() {
                 )}
                 {complete.length > 0 && (
                   <button className="secondary" onClick={exportZip}>
-                    <Download size={16} /> ZIP
+                    <Download size={16} /> {files.length ? "ZIP du lot" : "ZIP"}
                   </button>
                 )}
               </div>

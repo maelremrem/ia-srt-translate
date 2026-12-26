@@ -19,6 +19,7 @@ function separated(a, b) {
       (seconds(next[0]) - seconds(previous[1]) > 2 ||
         seconds(next[0]) < seconds(previous[0]))) ||
     speaker.test(clean(b.text)) ||
+    /^\[.*\]$/u.test(clean(a.text)) ||
     clean(a.text).includes("♪") ||
     clean(b.text).includes("♪")
   );

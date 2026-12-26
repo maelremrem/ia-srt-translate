@@ -1020,7 +1020,8 @@ details {
   margin-top: 8px;
 }
 .settings .primary {
-  position: sticky;
+  margin-top: 16px;
+  position: static;
   bottom: 12px;
   box-shadow: 0 3px 12px #362b7826;
 }

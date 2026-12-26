@@ -76,6 +76,7 @@ self.onmessage = async ({ data }) => {
   settings = data;
   let done = 0,
     hits = 0;
+  const backends = new Set();
   const started = performance.now(),
     pending = [];
   const cues = texts.map((text, i) => ({ text, time: times[i] }));
@@ -142,6 +143,8 @@ self.onmessage = async ({ data }) => {
       try {
         const memo = new Map();
         const run = async (text) => {
+          backends.add(active);
+          if (/^\[[^\]]+\]$/.test(text)) return text;
           if (memo.has(text)) {
             hits++;
             return memo.get(text);
@@ -239,6 +242,7 @@ self.onmessage = async ({ data }) => {
       if (text !== cue.text) changes.push({ ...cue, text, previous: cue.text });
     }
     emit("complete", {
+      backend: [...backends].join("/"),
       changes,
       elapsed: performance.now() - started,
       hits,
