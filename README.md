@@ -1,4 +1,4 @@
-# SubCTRL v0.2.0
+# SubCTRL v0.3.0
 
 A private, browser-only SRT translator for Final Cut Pro and other video editors.
 
@@ -8,7 +8,7 @@ A private, browser-only SRT translator for Final Cut Pro and other video editors
 2. Confirm the detected source language and choose one or more targets.
 3. Translate, review/edit the results, then export SRT or ZIP.
 
-The subtitle text is never uploaded. The first run downloads public MarianMT ONNX weights from Hugging Face; subsequent runs can use Cache Storage. The production app also caches its runtime for offline use (subject to browser storage quotas/eviction). All captions stay in memory. Original IDs and timecodes are preserved. Simple enclosing formatting tags are restored; mixed inline formatting and multi-cue context require manual review.
+The subtitle text is never uploaded. The first run downloads public MarianMT ONNX weights from Hugging Face; subsequent runs can use Cache Storage. The production app also caches its runtime for offline use (subject to browser storage quotas/eviction). All captions stay in memory. Original IDs and timecodes are preserved. Simple enclosing formatting tags are restored; mixed inline formatting and cross-cue alignment require manual review.
 
 ## Models
 
@@ -59,3 +59,11 @@ For WebGPU and offline functionality outside localhost, serve through HTTPS.
 - Source text is editable; editing or restoring one cue invalidates only that cue's translations. The original edited file is separately exportable.
 - Search, missing/readability filters, paging, and approximate characters-per-second / line length indicators (review heuristics, not universal standards).
 - Simple whole-cue italic/bold/underline tags are reapplied; inline mixed styling and cross-cue context are not preserved. Re-review suggested translations. The browser test suite exercises actual French-to-English and Portuguese inference, exports, offline operation, and mocked incremental UI behavior.
+
+## v0.3.0 — Contextual translation
+
+- Default expanded context combines nearby sentences, up to 6 cues and approximately 400 characters per inference group, respecting gaps over 2 seconds and detected speaker changes.
+- Complete-sentence mode joins unfinished sentences across cues; segment mode retains the original behavior.
+- Sentence-level alignment is used when the translated sentence count matches. Otherwise the engine falls back to smaller sentences. Split sentences are redistributed at word boundaries according to source lengths; this is approximate, so review timing-sensitive text. If too few target words exist, fall back to individual cues.
+- Existing completed translations are not overwritten on resume. Editing a source cue invalidates translations in its shared sentence (before and after the edit), including manual edits to that sentence. Use “Tout retraduire” to apply a new context mode to existing results.
+- Models, cache, timecodes and local processing remain unchanged. This provides limited neighboring context, not document-level memory. A real ONNX browser test checks a sentence spread over two cues and the SRT timecodes.

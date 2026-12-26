@@ -90,3 +90,25 @@ test('real Portuguese model with multiple targets',async({page})=>{
  await expect(page.getByLabel('Traduction 1')).toHaveValue(/bem.vind|vídeo/i);
  await expect(page.getByRole('button',{name:'Exporter PT .srt'})).toBeEnabled();
 });
+test('real WASM contextual translation keeps original subtitle timing',async({page})=>{
+ test.skip(!process.env.REAL_MODEL,'Requires ONNX weights.');
+ test.setTimeout(300000);
+ await page.goto('/');
+ const source='1\n00:00:01,000 --> 00:00:03,000\nJe pense que\n\n2\n00:00:03,000 --> 00:00:05,000\nnous allons réussir.\n\n3\n00:00:05,000 --> 00:00:08,000\nIl faut continuer.\n';
+ await page.locator('input[type=file]').setInputFiles({name:'context.srt',mimeType:'text/plain',buffer:Buffer.from(source)});
+ await page.locator('#source').selectOption('fr');
+ await page.getByLabel('Moteur local').selectOption('wasm');
+ await expect(page.getByLabel('Contexte de traduction')).toHaveValue('context');
+ await page.getByRole('button',{name:'Traduire',exact:true}).click();
+ await expect(page.getByRole('status')).toContainText('Traduction terminée',{timeout:270000});
+ const parts=await page.locator('textarea[aria-label^="Traduction"]').evaluateAll(els=>els.map(el=>el.value));
+ console.log('Context output:',parts);
+ expect(parts.every(Boolean)).toBeTruthy();
+ expect(parts.slice(0,2).join(' ')).toMatch(/think.*(?:succeed|success|make it)/i);
+ const pending=page.waitForEvent('download');
+ await page.getByRole('button',{name:'Exporter EN .srt'}).click();
+ const download=await pending;
+ const stream=await download.createReadStream();
+ let output='';for await(const chunk of stream)output+=chunk;
+ expect(output.match(/\d{2}:\d{2}:\d{2},\d{3} --> \d{2}:\d{2}:\d{2},\d{3}/g)).toEqual(source.match(/\d{2}:\d{2}:\d{2},\d{3} --> \d{2}:\d{2}:\d{2},\d{3}/g));
+});

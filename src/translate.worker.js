@@ -1,6 +1,7 @@
 import { pipeline, env } from '@huggingface/transformers';
 import { modelCatalog, createWork } from './models.js';
-import { plainText, restoreStyle } from './srt.js';
+import { restoreStyle } from './srt.js';
+import { contextGroups, translateGroup } from './context.js';
 env.allowLocalModels = false;
 env.useBrowserCache = false;
 async function configureCache(){
@@ -27,43 +28,50 @@ async function load(pair, requested) {
   catch(e) {if(device==='wasm') throw e; emit('fallback');return {pipe:await create('wasm'),device:'wasm'};}
 }
 self.onmessage = async ({data})=>{
- const {source,targets,texts,device,existing={}}=data;
+ const {source,targets,texts,device,existing={},times=[],mode='context'}=data;
  let done=0;
  try {
   await configureCache();
   const work=createWork(source,targets,texts,existing);
-  const total=work.reduce((n,step)=>n+step.indices.length,0);
+  const groups=contextGroups(texts.map((text,i)=>({text,time:times[i]})),mode);
+  const groupByIndex=new Map(groups.flatMap(g=>g.flat().map(i=>[i,g])));
+  for(const node of work){
+   node.groups=[...new Set(node.indices.map(i=>groupByIndex.get(i)))];
+  }
+  const total=work.reduce((n,step)=>n+step.groups.reduce((sum,g)=>sum+g.flat().length,0),0);
   const results=new Map([['',texts]]);
   for(const node of work){
-   const {pair,key,parent,indices,outputs}=node;
+   const {pair,key,parent,groups,outputs}=node;
    const sourceTexts=results.get(parent),output=[];
    let {pipe,device:active}=await load(pair,device);
    emit('ready',{pair,device:active});
    try{
-    for(const index of indices){
-     const text=plainText(sourceTexts[index]);
-     if(!text)throw new Error('Sous-titre vide au segment '+(index+1));
-     const run=async()=>{
+    for(const group of groups){
+     const indices=group.flat();
+     const run=async text=>{
       const translated=await pipe((modelCatalog[pair].prefix||'')+text,{max_new_tokens:384,num_beams:1});
       const value=translated[0]?.translation_text?.trim();
       if(!value)throw new Error('Le modèle a retourné un texte vide.');
       return value;
      };
-     let value;
-     try{value=await run();}
+     const translate=()=>translateGroup(group,sourceTexts,pair,run);
+     let values;
+     try{values=await translate();}
      catch(e){
       if(active!=='webgpu')throw e;
       try{await pipe.dispose();}catch{}
       emit('fallback');
       ({pipe,device:active}=await load(pair,'wasm'));
       emit('ready',{pair,device:active});
-      value=await run();
+      values=await translate();
      }
-     output[index]=value;
-     for(const [target,requested] of outputs){
-      if(requested.has(index))emit('cue',{target,index,text:restoreStyle(texts[index],value)});
+     for(const [j,index] of indices.entries()){
+      output[index]=values[j];
+      for(const [target,requested] of outputs){
+       if(requested.has(index))emit('cue',{target,index,text:restoreStyle(texts[index],values[j])});
+      }
+      emit('progress',{done:++done,total,pair,device:active});
      }
-     emit('progress',{done:++done,total,pair,device:active});
     }
    }finally{await pipe.dispose();}
    results.set(key,output);

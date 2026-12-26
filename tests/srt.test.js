@@ -40,3 +40,48 @@ test('whole-cue style and reading metrics',()=>{
  assert.equal(restoreStyle('<i>Salut</i> le monde <i>encore</i>','Hello world again'),'Hello world again');
  assert.equal(cueMetrics({time:'00:00:00,000 --> 00:00:02,000'},'1234567890').cps,5);
 });
+
+import {contextGroups,sentenceUnits,affectedCues,redistribute,translateGroup} from '../src/context.js';
+const contextualCues = [
+ {text:'Je pense que',time:'00:00:01,000 --> 00:00:02,000'},
+ {text:'nous allons réussir.',time:'00:00:02,000 --> 00:00:04,000'},
+ {text:'Il faut continuer.',time:'00:00:04,000 --> 00:00:05,000'},
+ {text:'- Bonjour !',time:'00:00:05,000 --> 00:00:06,000'},
+ {text:'À bientôt.',time:'00:00:10,000 --> 00:00:11,000'}
+];
+test('context groups respect sentence, speaker, gap and size boundaries',()=>{
+ assert.deepEqual(contextGroups(contextualCues),[[[0,1],[2]],[[3]],[[4]]]);
+ assert.deepEqual(contextGroups(contextualCues,'sentence'),[[[0,1]],[[2]],[[3]],[[4]]]);
+ assert.deepEqual(contextGroups(contextualCues,'segment'),[[[0]],[[1]],[[2]],[[3]],[[4]]]);
+ assert.ok(contextGroups(Array.from({length:20},()=>({text:'Word.'}))).every(g=>g.flat().length<=6));
+ assert.deepEqual(affectedCues(contextualCues,contextualCues,1,'context'),[1,0]);
+ assert.deepEqual(affectedCues(contextualCues,contextualCues,2,'context'),[2]);
+});
+test('context inference sends the joined passage and preserves sentence boundaries',async()=>{
+ const calls=[];
+ const result=await translateGroup([[0,1],[2]],contextualCues.map(c=>c.text),'fr-en',async text=>{
+  calls.push(text);return 'I think we will succeed. We must carry on.';
+ });
+ assert.deepEqual(calls,['Je pense que nous allons réussir. Il faut continuer.']);
+ assert.equal(result.slice(0,2).join(' '),'I think we will succeed.');
+ assert.equal(result[2],'We must carry on.');
+ assert.equal(result.length,3);
+});
+test('uncertain sentence alignment falls back to smaller phrases',async()=>{
+ const calls=[];
+ const result=await translateGroup([[0,1],[2]],contextualCues.map(c=>c.text),'fr-en',async text=>{
+  calls.push(text);
+  return calls.length===1?'Combined sentence.':calls.length===2?'I think we will succeed.':'Keep going.';
+ });
+ assert.equal(calls.length,3);
+ assert.equal(result.slice(0,2).join(' '),'I think we will succeed.');
+ assert.equal(result[2],'Keep going.');
+});
+test('short outputs fall back to individual cues; Unicode text is not lost',async()=>{
+ const result=await translateGroup([[0,1]],['a','b'],'en-fr',async t=>t==='a b'?'Oui':t==='a'?'Un':'Deux');
+ assert.deepEqual(result,['Un','Deux']);
+ const chinese='我认为我们会成功。';
+ const parts=redistribute(chinese,['Je pense','que nous allons réussir.'],'zh');
+ assert.equal(parts.join(''),chinese);
+ assert.equal(parts.length,2);
+});

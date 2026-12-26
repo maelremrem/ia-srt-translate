@@ -4,6 +4,7 @@ import {Upload,Languages,Sun,Moon,Download,FileText,Check,Lock,ArrowRight,Monito
 import JSZip from 'jszip';
 import {parseSrt,serializeSrt,detectLanguage,languages,baseName,demo,cueMetrics,plainText} from './srt.js';
 import {plan,route,modelCatalog,uniqueModels,isTranslated,completeTranslation,countTranslated,createWork,updateCue,invalidateCue} from './models.js';
+import {affectedCues} from './context.js';
 import './style.css';
 const cacheName='subctrl-models-v1';
 const pageSize=50;
@@ -14,7 +15,7 @@ function Metric({cue,text}){
 }
 function App(){
  const [theme,setTheme]=useState(()=>localStorage.getItem('subctrl-theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'));
- const [file,setFile]=useState(null),[source,setSource]=useState(''),[targets,setTargets]=useState(['en']),[device,setDevice]=useState('auto');
+ const [file,setFile]=useState(null),[source,setSource]=useState(''),[targets,setTargets]=useState(['en']),[device,setDevice]=useState('auto'),[mode,setMode]=useState('context');
  const [results,setResults]=useState({}),[active,setActive]=useState(''),[busy,setBusy]=useState(false),[status,setStatus]=useState(''),[progress,setProgress]=useState(0),[error,setError]=useState(''),[drag,setDrag]=useState(false),[cached,setCached]=useState([]),[cacheOpen,setCacheOpen]=useState(false);
  const [languageQuery,setLanguageQuery]=useState(''),[query,setQuery]=useState(''),[filter,setFilter]=useState('all'),[page,setPage]=useState(0);
  const input=useRef(null),worker=useRef(null),importId=useRef(0),follow=useRef(true);
@@ -45,8 +46,9 @@ function App(){
  async function read(f){if(!f||busy)return;const id=++importId.current;try{const bytes=await f.arrayBuffer();if(id!==importId.current)return;const u=new Uint8Array(bytes);const enc=u[0]===255&&u[1]===254?'utf-16le':u[0]===254&&u[1]===255?'utf-16be':'utf-8';attach(f.name,new TextDecoder(enc,{fatal:true}).decode(bytes));}catch{setError('Encodage non reconnu. Exportez le fichier en UTF-8.');}}
  function changeSource(index,text){
   if(busy||cues[index].text===text)return;
-  setFile(f=>({...f,cues:f.cues.map((c,i)=>i===index?{...c,text}:c)}));
-  setResults(r=>invalidateCue(r,index));
+  const next=cues.map((c,i)=>i===index?{...c,text}:c);
+  setFile(f=>({...f,cues:next}));
+  setResults(r=>affectedCues(cues,next,index,mode).reduce((result,i)=>invalidateCue(result,i),r));
   clearStatus();
  }
  function toggleTarget(id){setTargets(t=>t.includes(id)?t.filter(x=>x!==id):[...t,id]);clearStatus();}
@@ -70,7 +72,7 @@ function App(){
    case 'complete':setProgress(100);setStatus('Traduction terminée');finish();break;
    case 'error':setError('Traduction interrompue : '+d.message);setStatus('Segments déjà traduits conservés.');finish();break;
   }};
-  w.onerror=e=>{setError(e.message||'Impossible de démarrer le moteur.');finish()};w.postMessage({source,targets:selected,texts:cues.map(c=>c.text),device,existing});
+  w.onerror=e=>{setError(e.message||'Impossible de démarrer le moteur.');finish()};w.postMessage({source,targets:selected,texts:cues.map(c=>c.text),device,existing,times:cues.map(c=>c.time),mode});
  }
  const filename=t=>baseName(file.name)+'.'+t+'.srt';
  function exportOne(t){try{if(!complete.includes(t))throw new Error('Traduction incomplète.');save(new Blob([serializeSrt(cues,results[t])],{type:'text/plain;charset=utf-8'}),filename(t));}catch(e){setError(e.message);}}
@@ -88,6 +90,8 @@ function App(){
  <div className="search-field"><Search size={16}/><input id="language-search" placeholder="Rechercher une langue" value={languageQuery} onChange={e=>setLanguageQuery(e.target.value)}/></div>
  <div className="language-grid language-scroll">{shownLanguages.map(([id,l])=><button key={id} disabled={busy} aria-pressed={targets.includes(id)} className={'language '+(targets.includes(id)?'selected':'')} onClick={()=>toggleTarget(id)}><span className="lang-code">{id.toUpperCase()}</span><span className="language-name">{l}</span>{targets.includes(id)&&<Check size={14}/>}</button>)}</div>
  <div className="rule"/><h2><Monitor size={19}/> Moteur local</h2><div className="select-wrap"><select aria-label="Moteur local" value={device} disabled={busy} onChange={e=>setDevice(e.target.value)}><option value="auto">Automatique (WebGPU / WASM)</option><option value="wasm">WASM · processeur</option><option value="webgpu">WebGPU · carte graphique</option></select><ChevronDown size={16}/></div>
+ <label htmlFor="context">Contexte de traduction</label><div className="select-wrap"><select id="context" value={mode} disabled={busy} onChange={e=>{setMode(e.target.value);clearStatus();}}><option value="context">Élargi · jusqu’à 6 segments</option><option value="sentence">Phrases complètes</option><option value="segment">Segment par segment</option></select><ChevronDown size={16}/></div>
+ <p className="hint context-note">{mode==='context'?'Traduit les phrases voisines ensemble, puis répartit le texte sur les timecodes d’origine.':mode==='sentence'?'Regroupe les segments qui composent une même phrase.':'Traduit chaque segment indépendamment.'} {mode!=='segment'&&'Relisez le découpage. Modifier une phrase partagée réinitialise ses traductions.'}{doneCount>0&&' Pour appliquer ce réglage aux résultats existants, utilisez Tout retraduire.'}</p>
  <p className="engine-note"><Zap size={15}/> MarianMT · INT8 {models.length>0&&('· '+(mb?'~'+mb+' Mo à télécharger':'poids en cache'))}</p>
  {source&&missing.some(t=>route(source,t).length>1)&&<p className="hint">Certaines traductions passent par l'anglais.</p>}
  {file&&!sourceValid&&<p className="hint warning">Complétez les segments source vides.</p>}
@@ -106,7 +110,7 @@ function App(){
  })}</tbody></table>{!displayRows.length&&<p className="no-rows">Aucun segment correspondant.</p>}</div>
  <div className="pagination"><small>{displayRows.length?currentPage*pageSize+1:0}–{Math.min((currentPage+1)*pageSize,displayRows.length)} sur {displayRows.length} segments</small><div><button className="icon-btn" aria-label="Page précédente" disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}><ChevronLeft size={17}/></button><span>{currentPage+1}/{pageCount}</span><button className="icon-btn" aria-label="Page suivante" disabled={currentPage>=pageCount-1} onClick={()=>setPage(currentPage+1)}><ChevronRight size={17}/></button></div></div>
  <div className="export-bar"><span>{complete.length===selected.length&&selected.length>0?<Check size={16}/>:<Languages size={16}/>} {doneCount}/{cues.length*selected.length} segments · {complete.length}/{selected.length} langues</span><button className="secondary" disabled={!complete.includes(view)} onClick={()=>exportOne(view)}><Download size={16}/> Exporter {view?.toUpperCase()} .srt</button></div></>}
- </section></div><footer><span>SubCTRL <span className="version">v0.2.0</span></span><span>Traduction sur votre appareil · Aucun compte requis</span></footer></main></>;
+ </section></div><footer><span>SubCTRL <span className="version">v0.3.0</span></span><span>Traduction sur votre appareil · Aucun compte requis</span></footer></main></>;
 }
 createRoot(document.getElementById('root')).render(<App/>);
 if(import.meta.env.PROD&&'serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
