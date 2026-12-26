@@ -36,3 +36,57 @@ test('real WASM translation, exports and offline cache',async({page,context})=>{
  await page.getByRole('button',{name:'Traduire',exact:true}).click();
  await expect(page.getByRole('status')).toContainText('Traduction terminée',{timeout:90000});
 });
+test('streamed cues, stop/resume and selective source correction',async({page})=>{
+ await page.addInitScript(()=>{
+  window.Worker=class{
+   postMessage(data){
+    window.lastWork=data;
+    this.timers=[];
+    const send=(payload,delay)=>this.timers.push(setTimeout(()=>this.onmessage?.({data:payload}),delay));
+    const remaining=data.texts.map((_,i)=>i).filter(i=>!data.existing?.en?.[i]);
+    remaining.forEach((index,j)=>send({type:'cue',target:'en',index,text:'Translated '+index},400+j*900));
+    send({type:'complete'},500+remaining.length*900);
+   }
+   terminate(){this.timers?.forEach(clearTimeout);}
+  };
+ });
+ await page.goto('/');
+ await page.getByText('Essayer avec un fichier exemple').click();
+ await page.getByRole('button',{name:'Traduire',exact:true}).click();
+ await expect(page.getByLabel('Traduction 1')).toHaveValue('Translated 0');
+ await expect(page.getByRole('button',{name:'Arrêter'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Exporter EN .srt'})).toBeDisabled();
+ await page.getByRole('button',{name:'Arrêter'}).click();
+ await expect(page.getByLabel('Traduction 1')).toHaveValue('Translated 0');
+ await page.getByLabel('Traduction 1').fill('Manual edit');
+ await page.getByRole('button',{name:'Compléter / reprendre'}).click();
+ await expect(page.getByRole('status')).toContainText('Traduction terminée');
+ await expect(page.getByLabel('Traduction 1')).toHaveValue('Manual edit');
+ await page.getByLabel('Original 2').fill('Une phrase corrigée.');
+ await expect(page.getByLabel('Traduction 2')).toHaveValue('');
+ await expect(page.getByLabel('Traduction 1')).toHaveValue('Manual edit');
+ await expect(page.getByLabel('Traduction 3')).toHaveValue('Translated 2');
+ await page.getByRole('button',{name:'Compléter / reprendre'}).click();
+ await expect(page.getByRole('status')).toContainText('Traduction terminée');
+ const input=await page.evaluate(()=>window.lastWork);
+ expect(input.texts[1]).toBe('Une phrase corrigée.');
+ expect(input.existing.en).toEqual(['Manual edit','','Translated 2']);
+ const download=page.waitForEvent('download');await page.getByRole('button',{name:'Original',exact:true}).click();
+ expect((await download).suggestedFilename()).toBe('exemple.original.srt');
+ await page.getByLabel('Rechercher un sous-titre').fill('phrase corrigée');
+ await expect(page.locator('tbody tr')).toHaveCount(1);
+});
+test('real Portuguese model with multiple targets',async({page})=>{
+ test.skip(!process.env.REAL_MODEL,'Requires ONNX weights.');
+ test.setTimeout(300000);
+ await page.goto('/');
+ await page.getByText('Essayer avec un fichier exemple').click();
+ await page.getByLabel('Moteur local').selectOption('wasm');
+ await page.getByLabel('Langues cibles').fill('portugais');
+ await page.locator('.language').filter({hasText:'Portugais (PT)'}).click();
+ await page.getByRole('button',{name:'Traduire en 2 langues'}).click();
+ await expect(page.getByRole('status')).toContainText('Traduction terminée',{timeout:270000});
+ await page.locator('.tabs button').filter({hasText:'Portugais (PT)'}).click();
+ await expect(page.getByLabel('Traduction 1')).toHaveValue(/bem.vind|vídeo/i);
+ await expect(page.getByRole('button',{name:'Exporter PT .srt'})).toBeEnabled();
+});

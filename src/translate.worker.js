@@ -1,5 +1,6 @@
 import { pipeline, env } from '@huggingface/transformers';
-import { modelCatalog, route } from './models.js';
+import { modelCatalog, createWork } from './models.js';
+import { plainText, restoreStyle } from './srt.js';
 env.allowLocalModels = false;
 env.useBrowserCache = false;
 async function configureCache(){
@@ -26,48 +27,47 @@ async function load(pair, requested) {
   catch(e) {if(device==='wasm') throw e; emit('fallback');return {pipe:await create('wasm'),device:'wasm'};}
 }
 self.onmessage = async ({data})=>{
-  const {source,targets,texts,device} = data;
-  const paths=targets.map(t=>route(source,t));
+ const {source,targets,texts,device,existing={}}=data;
+ let done=0;
+ try {
+  await configureCache();
+  const work=createWork(source,targets,texts,existing);
+  const total=work.reduce((n,step)=>n+step.indices.length,0);
   const results=new Map([['',texts]]);
-  const total=[...new Set(paths.flatMap(path=>path.map((_,i)=>path.slice(0,i+1).join('/'))))].length*texts.length;
-  let done=0;
-  try {
-    await configureCache();
-    for(let ti=0;ti<targets.length;ti++) {
-      const path=paths[ti];
-      for(let j=0;j<path.length;j++) {
-        const pair=path[j],key=path.slice(0,j+1).join('/');
-        if(results.has(key)) continue;
-        const input=results.get(path.slice(0,j).join('/'));
-        let {pipe,device:active}=await load(pair,device);
-        emit('ready',{pair,device:active});
-        const output=[];
-        try {
-          for(const text of input) {
-            const run=async()=> {
-              const translated=await pipe(text.replace(/<[^>]*>/g,'').replace(/\n/g,' '),{max_new_tokens:384,num_beams:1});
-              const value=translated[0]?.translation_text?.trim();
-              if(!value) throw new Error('Le modèle a retourné un texte vide.');
-              return value;
-            };
-            let value;
-            try {value=await run();}
-            catch(e) {
-              if(active!=='webgpu') throw e;
-              try {await pipe.dispose();} catch {}
-              emit('fallback');
-              ({pipe,device:active}=await load(pair,'wasm'));
-              emit('ready',{pair,device:active});
-              value=await run();
-            }
-            output.push(value);
-            emit('progress',{done:++done,total,pair,device:active});
-          }
-        } finally {await pipe.dispose();}
-        results.set(key,output);
-      }
-      emit('result',{target:targets[ti],texts:results.get(path.join('/'))});
+  for(const node of work){
+   const {pair,key,parent,indices,outputs}=node;
+   const sourceTexts=results.get(parent),output=[];
+   let {pipe,device:active}=await load(pair,device);
+   emit('ready',{pair,device:active});
+   try{
+    for(const index of indices){
+     const text=plainText(sourceTexts[index]);
+     if(!text)throw new Error('Sous-titre vide au segment '+(index+1));
+     const run=async()=>{
+      const translated=await pipe((modelCatalog[pair].prefix||'')+text,{max_new_tokens:384,num_beams:1});
+      const value=translated[0]?.translation_text?.trim();
+      if(!value)throw new Error('Le modèle a retourné un texte vide.');
+      return value;
+     };
+     let value;
+     try{value=await run();}
+     catch(e){
+      if(active!=='webgpu')throw e;
+      try{await pipe.dispose();}catch{}
+      emit('fallback');
+      ({pipe,device:active}=await load(pair,'wasm'));
+      emit('ready',{pair,device:active});
+      value=await run();
+     }
+     output[index]=value;
+     for(const [target,requested] of outputs){
+      if(requested.has(index))emit('cue',{target,index,text:restoreStyle(texts[index],value)});
+     }
+     emit('progress',{done:++done,total,pair,device:active});
     }
-    emit('complete');
-  } catch(e) {emit('error',{message:e?.message||String(e)});}
+   }finally{await pipe.dispose();}
+   results.set(key,output);
+  }
+  emit('complete');
+ }catch(e){emit('error',{message:e?.message||String(e)});}
 };

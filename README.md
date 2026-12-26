@@ -1,4 +1,4 @@
-# SubCTRL v0.1.0
+# SubCTRL v0.2.0
 
 A private, browser-only SRT translator for Final Cut Pro and other video editors.
 
@@ -8,13 +8,13 @@ A private, browser-only SRT translator for Final Cut Pro and other video editors
 2. Confirm the detected source language and choose one or more targets.
 3. Translate, review/edit the results, then export SRT or ZIP.
 
-The subtitle text is never uploaded. The first run downloads public MarianMT ONNX weights from Hugging Face; subsequent runs can use Cache Storage. The production app also caches its runtime for offline use (subject to browser storage quotas/eviction). All captions stay in memory. Original IDs and timecodes are preserved. Formatting tags are removed from translated text and translations operate on individual cues, so review context and line breaks before importing.
+The subtitle text is never uploaded. The first run downloads public MarianMT ONNX weights from Hugging Face; subsequent runs can use Cache Storage. The production app also caches its runtime for offline use (subject to browser storage quotas/eviction). All captions stay in memory. Original IDs and timecodes are preserved. Simple enclosing formatting tags are restored; mixed inline formatting and multi-cue context require manual review.
 
 ## Models
 
 Transformers.js 3.7.6, MarianMT INT8 (`dtype: q8`), single-threaded WASM compatible with GitHub Pages (no cross-origin isolation required). WebGPU is attempted by default when supported; the app falls back to WASM if initialization or inference fails. Chrome/Edge recommended. Safari GPU support varies by OS/browser.
 
-French, English, Spanish, German and Italian. Direct pairs use the verified Xenova ONNX repositories; other pairs pivot through English. The verified encoder and merged decoder weights total roughly 106–129 MB per pair (plus tokenizer/config). Portuguese is not enabled yet because suitable direct ONNX repositories were not verified.
+Direct pairs use the verified Xenova ONNX repositories; other pairs pivot through English. Encoder and merged decoder weights total roughly 101–129 MB per model (plus tokenizer/config). The multilingual Romance model enables European Portuguese, Catalan and Galician.
 
 Catalog: `src/models.js`. Model files confirmed through the Hugging Face repository tree API: `encoder_model_quantized.onnx`, `decoder_model_merged_quantized.onnx`. Model architecture and actual operator execution are separate checks; see the browser smoke test.
 
@@ -51,3 +51,11 @@ docker build -t subctrl .
 docker run --rm -p 8080:80 subctrl
 ```
 For WebGPU and offline functionality outside localhost, serve through HTTPS.
+
+## v0.2.0
+
+- 22 languages (French, English, Spanish, German, Italian, European Portuguese, Dutch, Russian, Chinese, Arabic, Ukrainian, Swedish, Finnish, Czech, Danish, Vietnamese, Indonesian, Hindi, Hungarian, Romanian, Catalan and Galician). All advertised routes are backed by checked encoder/merged decoder ONNX files. Portuguese, Catalan and Galician use the multilingual `en-ROMANCE`/`ROMANCE-en` models, with explicit target language tokens for English-to-Romance translation. All models run on demand.
+- Results stream cue by cue, including per-language counters. Stop and resume keeps successful segments and manual corrections in memory. Selecting new targets does not erase existing results.
+- Source text is editable; editing or restoring one cue invalidates only that cue's translations. The original edited file is separately exportable.
+- Search, missing/readability filters, paging, and approximate characters-per-second / line length indicators (review heuristics, not universal standards).
+- Simple whole-cue italic/bold/underline tags are reapplied; inline mixed styling and cross-cue context are not preserved. Re-review suggested translations. The browser test suite exercises actual French-to-English and European Portuguese inference, exports, offline operation, and mocked incremental UI behavior.
