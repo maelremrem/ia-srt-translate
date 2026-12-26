@@ -1,4 +1,4 @@
-# SubCTRL v0.8.0
+# SubCTRL v0.8.1
 
 A private, browser-only SRT translator for Final Cut Pro and other video editors.
 
@@ -74,3 +74,7 @@ For WebGPU and offline functionality outside localhost, serve through HTTPS.
 - Multi-file batch uses a common source and targets. Import standard VTT or ASS Dialogue events as plain subtitles. Source-specific metadata, styles and positioning are not exported. Outputs are SRT per file. Only the last project is saved, subject to browser quota. Video must be reselected.
 - Sliding context spans up to ten neighboring cues each way, constrained by scene breaks and character budget. Review alignment. A final deterministic pass uses literal glossary replacements across targets and optional two-line wrapping. Candidate names and quality flags are heuristics. Ollama alone receives register instructions. No automatic guarantee of meaning or consistency.
 - Runtime metrics include downloads. Inference reuse lasts one model step. Concurrent pairs of groups are optional for Marian WASM. No cloud API key required.
+
+## v0.8.1
+
+Cinema-inspired dark and warm light themes, Barlow Condensed titles, Manrope text and a refined subtitle editor. Fonts are self-hosted and included in the offline app cache.

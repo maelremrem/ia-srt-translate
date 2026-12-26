@@ -51,6 +51,9 @@ import {
   invalidateCue,
 } from "./models.js";
 import { affectedCues } from "./context.js";
+import "@fontsource/barlow-condensed/600.css";
+import "@fontsource/barlow-condensed/700.css";
+import "@fontsource-variable/manrope";
 import "./style.css";
 const cacheName = "subctrl-models-v1";
 const pageSize = 50;
@@ -103,9 +106,7 @@ function App() {
   const [storageError, setStorageError] = useState(false);
 
   const [theme, setTheme] = useState(
-    () =>
-      localStorage.getItem("subctrl-theme") ||
-      (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"),
+    () => localStorage.getItem("subctrl-theme") || "dark",
   );
   const [file, setFile] = useState(null),
     [source, setSource] = useState(""),
@@ -131,6 +132,9 @@ function App() {
     follow = useRef(true);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute("content", theme === "dark" ? "#151412" : "#f4f1eb");
     localStorage.setItem("subctrl-theme", theme);
   }, [theme]);
   async function refreshCache() {
@@ -663,11 +667,20 @@ function App() {
       </header>
       <main>
         <section className="intro">
-          <h1>Traduisez vos sous-titres.</h1>
-          <p>
-            Plusieurs langues, les mêmes timecodes. Directement dans votre
-            navigateur.
-          </p>
+          <div className="intro-copy">
+            <h1>
+              Traduisez vos <span>sous-titres.</span>
+            </h1>
+            <p>
+              Plusieurs langues, les mêmes timecodes. Directement dans votre
+              navigateur.
+            </p>
+          </div>
+          <div className="filmstrip" aria-hidden="true">
+            <div className="film-frame">
+              <Captions size={58} strokeWidth={1.2} />
+            </div>
+          </div>
         </section>
         {cacheOpen && (
           <section className="card cache">
@@ -1399,7 +1412,7 @@ function App() {
         </div>
         <footer>
           <span>
-            SubCTRL <span className="version">v0.8.0</span>
+            SubCTRL <span className="version">v0.8.1</span>
           </span>
           <span>Traduction sur votre appareil · Aucun compte requis</span>
         </footer>

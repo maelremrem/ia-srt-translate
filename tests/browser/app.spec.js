@@ -165,3 +165,32 @@ test('batch, selective retry and non-destructive benchmark',async({page})=>{
  await page.getByRole('button',{name:/one.srt/}).click()
  await expect(page.getByLabel('Traduction 1')).toHaveValue('EN Bonjour one')
 })
+
+test('cinema theme fonts are local, responsive and available offline',async({page,context})=>{
+ await page.setViewportSize({width:390,height:844})
+ const externalFonts=[]
+ page.on('request',req=>{
+  if(req.resourceType()==='font'&&!req.url().startsWith('http://127.0.0.1:4173/'))externalFonts.push(req.url())
+ })
+ await page.goto('/')
+ await expect(page.locator('html')).toHaveAttribute('data-theme','dark')
+ const loadFonts=()=>page.evaluate(async()=>{
+  const [title,body]=await Promise.all([
+    document.fonts.load('700 36px "Barlow Condensed"','Sous-titres'),
+    document.fonts.load('400 14px "Manrope Variable"','Sous-titres')
+  ])
+  return title.length>0&&body.length>0&&[...title,...body].every(f=>f.status==='loaded')
+ })
+ expect(await loadFonts()).toBe(true)
+ await page.getByText('Essayer avec un fichier exemple').click()
+ await expect(page.getByLabel('Traduction 1')).toBeVisible()
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390)
+ await page.getByLabel('Changer le thème').click()
+ await expect(page.locator('html')).toHaveAttribute('data-theme','light')
+ await page.evaluate(async()=>await navigator.serviceWorker.ready.then(()=>true))
+ await context.setOffline(true)
+ await page.reload()
+ expect(await loadFonts()).toBe(true)
+ await expect(page.locator('html')).toHaveAttribute('data-theme','light')
+ expect(externalFonts).toEqual([])
+})
