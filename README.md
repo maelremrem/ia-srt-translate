@@ -1,4 +1,4 @@
-# SubCTRL v0.8.1
+# SubCTRL v1.0.0
 
 A private, browser-only SRT translator for Final Cut Pro and other video editors.
 
@@ -8,7 +8,18 @@ A private, browser-only SRT translator for Final Cut Pro and other video editors
 2. Confirm the detected source language and choose one or more targets.
 3. Translate, review/edit the results, then export SRT or ZIP.
 
-The subtitle text is never uploaded. The first run downloads public MarianMT ONNX weights from Hugging Face; subsequent runs can use Cache Storage. The production app also caches its runtime for offline use (subject to browser storage quotas/eviction). The latest project is autosaved to localStorage on this browser. Remove it with the file close button. Original IDs and timecodes are preserved. Simple enclosing formatting tags are restored; mixed inline formatting and cross-cue alignment require manual review.
+The subtitle text is never uploaded. The first run downloads public MarianMT ONNX weights from Hugging Face; subsequent runs can use Cache Storage. The production app also caches its runtime for offline use (subject to browser storage quotas/eviction). The library uses IndexedDB. A localStorage copy allows quick resume. Closing a project keeps it in the library. Splitting or merging renumbers cues. Simple enclosing formatting tags are restored; mixed inline formatting and cross-cue alignment require manual review.
+
+## SubCTRL Studio 1.0
+
+- **Studio** accepts SRT, WebVTT, ASS, .subctrl and browser-decodable audio/video. Choose French or English in the header. Some engine diagnostics remain in French.
+- Whisper Tiny (WASM, q8) transcribes local media. Language detection uses up to 30 seconds from the start. Select the language manually for silent introductions. Optional PyAnnote segmentation labels the dominant voice per cue within independent 10-second blocks. B2 · V1 does not identify the same person as B1 · V1. Review names and timings. Decoding the entire track in RAM can limit long videos. Try a WAV extract for unsupported codecs.
+- Link a video for a waveform, looping, full screen and subtitle preview. Space toggles playback outside controls. Shift + left/right selects adjacent cues. Drag a bar or edge, or use the seconds fields. Split at the playhead or midpoint. Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z undo and redo outside text fields. Scene detection samples frames near subtitles. Confirm boundaries manually.
+- Compare two engines on a cue before applying a suggestion. Lock reviewed translations per language. Series titles must match exactly for character suggestions, glossary import and translation reuse. The latter requires an identical source cue and a unique locked translation in the same language pair. Conflicts are skipped. Existing rules take priority.
+- Optional Ollama review sends dialogue, nearby context, characters and glossary to a local model on 127.0.0.1:11434. Allow the exact app origin in Ollama. External project imports disable this integration by default.
+- **Library** stores project metadata, a thumbnail and up to 12 explicit version checkpoints per project. Restore creates a copy. Export .subctrl before clearing site data. Media files and model weights are excluded. Link media again after reopening.
+- **Models** supports downloads, removal, estimated sizes and hardware suggestions. Cache models while online before going offline. Install via the browser or the in-app button where available.
+- Export individual tracks or a ZIP in SRT, VTT, ASS or FCPXML 1.10. FCPXML generates a 1080p gap with iTT captions at 24, 25, 30, 50 or 60 fps. Timings are rounded to frames. Overlaps prevent XML export. Validate the import in your Final Cut Pro version. Use SRT to retain millisecond timestamps.
 
 ## Models
 

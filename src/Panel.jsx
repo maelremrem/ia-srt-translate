@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from "react";
-import { range, terms, engines } from "./studio";
-import { plainText } from "./srt";
+import { tr } from "./i18n";
+import React, { useEffect, useState } from "react";
+import { terms, engines } from "./studio";
+
 export function Settings({ prefs, setPrefs, cues, busy }) {
   const bind = (k) => ({
     value: prefs[k],
@@ -19,44 +20,61 @@ export function Settings({ prefs, setPrefs, cues, busy }) {
   }, []);
   return (
     <fieldset disabled={busy}>
-      <label htmlFor="engine">Modèle</label>
+      <label htmlFor="engine">{tr("Modèle", "Model")}</label>
       <select id="engine" {...bind("engine")}>
         {Object.entries(engines).map(([id, e]) => (
           <option key={id} value={id}>
-            {e.label}
+            {id === "marian"
+              ? tr(e.label, "MarianMT · language pair")
+              : e.label}
           </option>
         ))}
       </select>
-      <label><input type="checkbox" {...check("refine")}/> Seconde passe via Ollama local</label>
-      {prefs.engine === "ollama"||prefs.refine ? (
+      <label>
+        <input type="checkbox" {...check("refine")} />{" "}
+        {tr("Seconde passe via Ollama local", "Second pass with local Ollama")}
+      </label>
+      {prefs.engine === "ollama" || prefs.refine ? (
         <>
           <p className="hint">
-            Service local requis sur 127.0.0.1:11434 avec accès autorisé depuis
-            cette page. Utilisez un modèle local.
+            {tr(
+              "Service local requis sur 127.0.0.1:11434 avec accès autorisé depuis cette page. Utilisez un modèle local.",
+              "Requires a local service at 127.0.0.1:11434 with access allowed from this page. Use a local model.",
+            )}
           </p>
-          <input aria-label="Modèle Ollama" {...bind("llm")} />
-          <select aria-label="Registre" {...bind("register")}>
-            <option value="neutral">Neutre</option>
-            <option value="informal">Tutoiement</option>
-            <option value="formal">Vouvoiement</option>
+          <input
+            aria-label={tr("Modèle Ollama", "Ollama model")}
+            {...bind("llm")}
+          />
+          <select aria-label={tr("Registre", "Register")} {...bind("register")}>
+            <option value="neutral">{tr("Neutre", "Neutral")}</option>
+            <option value="informal">{tr("Tutoiement", "Informal")}</option>
+            <option value="formal">{tr("Vouvoiement", "Formal")}</option>
           </select>
         </>
       ) : (
         <p className="hint">
-          {navigator.hardwareConcurrency} processeurs logiques ·{" "}
-          {gpu ? "Adaptateur WebGPU détecté" : "WASM disponible"}
+          {navigator.hardwareConcurrency}{" "}
+          {tr("processeurs logiques ·", "logical cores ·")}{" "}
+          {gpu
+            ? tr("Adaptateur WebGPU détecté", "WebGPU adapter detected")
+            : tr("WASM disponible", "WASM available")}
         </p>
       )}
       <details>
-        <summary>Glossaire et finition</summary>
+        <summary>
+          {tr("Glossaire et finition", "Glossary and finishing")}
+        </summary>
         <p className="hint">
-          Remplacements dans la traduction, une règle par ligne. Respecte la
-          casse et s’applique à toutes les langues.
+          {tr(
+            "Remplacements dans la traduction, une règle par ligne. Respecte la casse et s’applique à toutes les langues.",
+            "Case-sensitive replacements in the translation. One rule per line, applied to all languages.",
+          )}
         </p>
         <textarea
           rows={3}
           placeholder="New-York=New York"
-          aria-label="Glossaire"
+          aria-label={tr("Glossaire", "Glossary")}
           {...bind("gloss")}
         />
         {terms(cues).map(([word, n]) => (
@@ -74,13 +92,16 @@ export function Settings({ prefs, setPrefs, cues, busy }) {
           </button>
         ))}
         <label>
-          <input type="checkbox" {...check("wrap")} /> Équilibrer les lignes
-          longues
+          <input type="checkbox" {...check("wrap")} />{" "}
+          {tr("Équilibrer les lignes longues", "Balance long lines")}
         </label>
         {prefs.engine === "marian" && (
           <label>
-            <input type="checkbox" {...check("parallel")} /> Deux groupes en
-            parallèle (WASM)
+            <input type="checkbox" {...check("parallel")} />{" "}
+            {tr(
+              "Deux groupes en parallèle (WASM)",
+              "Two groups in parallel (WASM)",
+            )}
           </label>
         )}
       </details>

@@ -1,7 +1,16 @@
-import {Timeline,decode} from './Timeline'
-import {Library,Models} from './Library'
-import {projects,write,checkpoint,drop,imported} from './projects'
-import {retime,spliceCue,serialize,speakers,lookupMemory} from './edit'
+import { tr, setLocale, en } from "./i18n";
+import { Timeline, decode } from "./Timeline";
+import { Library, Models } from "./Library";
+import { projects, write, checkpoint, imported } from "./projects";
+import {
+  retime,
+  spliceCue,
+  serialize,
+  speakers,
+  lookupMemory,
+  seriesInfo,
+  mergeRules,
+} from "./edit";
 import { Settings } from "./Panel";
 import { cacheId, parseFile, issues, engines } from "./studio";
 import React, { useState, useRef, useEffect, useMemo } from "react";
@@ -36,7 +45,7 @@ import {
   parseSrt,
   serializeSrt,
   detectLanguage,
-  languages,
+  languages as frenchNames,
   baseName,
   demo,
   cueMetrics,
@@ -77,11 +86,15 @@ function Metric({ cue, text }) {
       className={"metric " + (m.warning ? "metric-warning" : "")}
       title={
         m.warning
-          ? "Repère de relecture : plus de 42 caractères par ligne ou 20 caractères par seconde."
-          : "Longueur et vitesse de lecture"
+          ? tr(
+              "Repère de relecture : plus de 42 caractères par ligne ou 20 caractères par seconde.",
+              "Review if a line exceeds 42 characters or 20 characters per second.",
+            )
+          : tr("Longueur et vitesse de lecture", "Length and reading speed")
       }
     >
-      {m.chars} car. · {m.cps} car/s {m.warning && <CircleAlert size={12} />}
+      {m.chars} {tr("car. ·", "chars ·")} {m.cps} {tr("car/s", "chars/s")}{" "}
+      {m.warning && <CircleAlert size={12} />}
     </small>
   );
 }
@@ -92,8 +105,21 @@ const defaults = {
   gloss: "",
   wrap: false,
   parallel: false,
+  refine: false,
 };
+const names = new Intl.DisplayNames(["en"], { type: "language" });
+const englishNames = Object.fromEntries(
+  Object.keys(frenchNames).map((k) => [k, names.of(k)]),
+);
 function App() {
+  const [locale, changeLocale] = useState(en ? "en" : "fr");
+  const languages = en ? englishNames : frenchNames;
+  useEffect(() => {
+    document.title = tr(
+      "SubCTRL — Traduction de sous-titres",
+      "SubCTRL — Subtitle translation",
+    );
+  }, [locale]);
   const [prefs, setPrefs] = useState(defaults),
     [files, setFiles] = useState([]),
     [inventory, setInventory] = useState([]),
@@ -190,150 +216,406 @@ function App() {
   const cues = file?.cues || [],
     selected = targets.filter((t) => t !== source),
     view = selected.includes(active) ? active : selected[0] || "";
- const [area,navigate]=useState('studio'),[id,setId]=useState(()=>crypto.randomUUID()),[index,selectIndex]=useState(0),[media,setMedia]=useState(null),[format,setFormat]=useState('srt'),[fps,setFps]=useState(25),[audioLang,setAudioLang]=useState(''),[diarize,setDiarize]=useState(false),[alternate,setAlternate]=useState('m2m'),[choices,setChoices]=useState([]),[message,notify]=useState(''),[install,setInstall]=useState(null)
- const history=useRef({past:[],future:[]}),job=useRef(0)
- const snapshot={version:1,id,file,source,targets,results,files,prefs,mode}
- const locked=(i,lang=view)=>cues[i]?.locks?.includes(lang)
- function record(){
- const h=history.current
- h.past=[...h.past.slice(-49),{file,results,index}]
- h.future=[]
- }
- function travel(from,to){
- const h=history.current,x=h[from].pop()
- if(!x)return
- h[to].push({file,results,index});setFile(x.file);setResults(x.results);choose(x.index);setChoices([]);clearStatus()
- }
- const undo=()=>travel('past','future'),redo=()=>travel('future','past')
- function choose(i){
- selectIndex(i);setPage(Math.floor(i/pageSize));setFilter('all');setQuery('')
- }
- function metadata(values){setFile(f=>({...f,...values}))}
- function edit(op,i,x,y){
- if(busy)return
- try{
- let next
- if(op==='time')next={file:{...file,cues:retime(cues,i,x,y)},results}
- else if(op==='meta')next={file:{...file,cues:cues.map((c,j)=>i===j?{...c,...x}:c)},results}
- else next=spliceCue(file,results,i,op==='merge',x)
- record();setFile(next.file);setResults(next.results);setChoices([]);clearStatus();choose(i)
- }catch(e){setError(e.message)}
- }
- function setText(i,text){
- if(locked(i))return
- if(!busy)record()
- setResults(r=>updateCue(r,view,i,text,cues.length))
- }
- function sceneBatch(indices){
- const marks=new Set(indices)
- record();metadata({cues:cues.map((c,i)=>marks.has(i)?{...c,scene:true}:c)})
- }
- function clearEdit(){
- job.current++;setMedia(null);selectIndex(0);setChoices([]);notify('');history.current={past:[],future:[]}
- }
- function openProject(p){
- ++importId.current;clearEdit();setFile(p.file);setFiles(p.files||[]);setId(p.id||crypto.randomUUID())
- setResults(p.results);setSource(p.source);setPrefs({...defaults,...p.prefs});setTargets(p.targets);setMode(p.mode);setActive('');setDraft(null)
- resetView();clearStatus();navigate('studio')
- }
- function fresh(){
- ++importId.current;clearEdit();setFile(null);setFiles([]);setId(crypto.randomUUID());setSource('');setPrefs(defaults);resetResults();resetView();setDraft(null);navigate('studio')
- }
- function downloadProject(p){
- save(new Blob([JSON.stringify(p)],{type:'application/json'}),baseName(p.file.name)+'.subctrl')
- }
- async function go(next){
- if(busy&&area!==next)return
- if(file&&next==='library'){
- try{await write(snapshot)}catch(e){setError(e.message);return}
- }
- navigate(next);setCacheOpen(false);refreshCache()
- }
- function remember(){
- checkpoint(snapshot).then(()=>notify('Version enregistrée')).catch(e=>setError(e.message))
- }
- async function memory(){
- try{
- const rows=lookupMemory(await projects(),snapshot,view)
- const n=countTranslated(rows)-countTranslated(results[view])
- if(n>0){record();setResults({...results,[view]:rows})}
- notify(n+' correspondance(s) exacte(s) ajoutée(s).')
- }catch(e){setError(e.message)}
- }
- useEffect(()=>{
- const handle=e=>{e.preventDefault();setInstall(e)}
- window.addEventListener('beforeinstallprompt',handle)
- return ()=>window.removeEventListener('beforeinstallprompt',handle)
- },[])
- useEffect(()=>{
- const hot=e=>{
- if(!file||area!=='studio'||busy||e.target.closest('input,textarea,select,[contenteditable]')||!(e.ctrlKey||e.metaKey))return
- const k=e.key.toLowerCase()
- if(k==='z'||k==='y'){e.preventDefault();if(k==='y'||e.shiftKey)redo();else undo()}
- }
- window.addEventListener('keydown',hot);return()=>window.removeEventListener('keydown',hot)
- })
- useEffect(()=>()=>{if(media?.url)URL.revokeObjectURL(media.url)},[media?.url])
- useEffect(()=>{setChoices([])},[index,view])
- async function linkMedia(f){
- const token=++job.current
- const item={file:f,url:URL.createObjectURL(f),notice:'Décodage audio…'}
- setMedia(item)
- try{const audio=await decode(f);if(token===job.current)setMedia({...item,audio,notice:''})}
- catch{if(token===job.current)setMedia({...item,notice:'Piste audio illisible. Essayez un fichier WAV.'})}
- }
- function extra(data,onDone){
- const w=new Worker(new URL('./translate.worker.js',import.meta.url),{type:'module'})
- worker.current=w
- setBusy(true);clearStatus();setStatus('Initialisation…')
- const close=()=>{w.terminate();worker.current=null;setBusy(false);refreshCache()}
- w.onerror=e=>{close();setError(e.message||'Erreur du moteur');setStatus('')}
- w.onmessage=({data:d})=>{
- if(w!==worker.current)return
- if(d.type==='download')setStatus(d.file+' · '+Math.round(d.progress)+' %')
- if(d.type==='speechProgress'){setStatus(d.phase==='whisper'?'Transcription · '+d.count+' segments':'Repérage des voix');setProgress(d.progress)}
- if(d.type==='error'){close();setStatus('');setError(d.message)}
- if(['transcript','complete'].includes(d.type)){close();setStatus('');onDone(d)}
- if(d.type==='cue')onDone(d)
- }
- w.postMessage(data,data.audio?[data.audio.buffer]:[])
- }
- async function transcribe(f){
- if(!f||busy)return
- const token=++job.current
- setBusy(true);clearStatus();setStatus('Décodage audio…')
- try{
- const audio=await decode(f)
- if(token!==job.current)return
- const peaks=audio.slice()
- extra({audio,language:audioLang,diarize},d=>{
- if(d.type!=='transcript')return
- const name=f.name.replace(/\.[^.]+$/,'')+'.srt'
- openProject({file:{name,cues:d.cues,original:d.cues.map(c=>c.text)},results:{},source:d.lang,targets:targets.some(t=>t!==d.lang)?targets.filter(t=>t!==d.lang):[d.lang==='en'?'fr':'en'],prefs,mode})
- setMedia({file:f,url:URL.createObjectURL(f),audio:peaks})
- if(d.warning)setError(d.warning)
- })
- }catch{if(token===job.current){setBusy(false);setStatus('');setError('Décodage impossible. Essayez WAV ou MP3.')}}
- }
- function compare(){
- const i=index
- setChoices([])
- const run=(engine,next)=>extra({...prefs,engine,refine:false,source,targets:[view],texts:cues.map(c=>c.text),times:cues.map(c=>c.time),scenes:cues.map(c=>c.scene),mode,device,existing:{[view]:cues.map((_,j)=>i===j?'':'skip')}},d=>{
- if(d.type==='cue')setChoices(rows=>[...rows,{engine,text:d.text,i,lang:view}])
- if(d.type==='complete'&&next)next()
- })
- run(engine,()=>run(alternate))
- }
- function downloadModel(key){
- extra({downloadModel:key},()=>setStatus('Téléchargement terminé'))
- }
- function exportTrack(lang){
- try{
- const rows=lang?results[lang]:cues.map(c=>c.text)
- const data=serialize(format,cues,rows,lang||source,fps)
- save(new Blob([data],{type:'text/plain;charset=utf-8'}),baseName(file.name)+'.'+(lang||'original')+'.'+format)
- }catch(e){setError(e.message)}
- }
+  const [area, navigate] = useState("studio"),
+    [id, setId] = useState(() => crypto.randomUUID()),
+    [index, selectIndex] = useState(0),
+    [media, setMedia] = useState(null),
+    [format, setFormat] = useState("srt"),
+    [fps, setFps] = useState(25),
+    [audioLang, setAudioLang] = useState(""),
+    [diarize, setDiarize] = useState(false),
+    [alternate, setAlternate] = useState("m2m"),
+    [choices, setChoices] = useState([]),
+    [message, notify] = useState(""),
+    [install, setInstall] = useState(null);
+  const history = useRef({ past: [], future: [] }),
+    job = useRef(0);
+  const snapshot = {
+    version: 1,
+    id,
+    file,
+    source,
+    targets,
+    results,
+    files,
+    prefs,
+    mode,
+  };
+  const [related, setRelated] = useState({ names: [], rules: [] });
+  useEffect(() => {
+    let stale = false;
+    setRelated({ names: [], rules: [] });
+    if (!file?.series?.trim()) return;
+    const timer = setTimeout(
+      () =>
+        projects()
+          .then((rows) => {
+            if (!stale) setRelated(seriesInfo(rows, id, file.series));
+          })
+          .catch((e) => {
+            if (!stale) setError(e.message);
+          }),
+      300,
+    );
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [id, file?.series, area]);
+  const characters = useMemo(
+    () => [...new Set([...speakers(cues), ...related.names])],
+    [cues, related],
+  );
+  const locked = (i, lang = view) => cues[i]?.locks?.includes(lang);
+  function record() {
+    const h = history.current;
+    h.past = [...h.past.slice(-49), { file, results, index }];
+    h.future = [];
+  }
+  function travel(from, to) {
+    const h = history.current,
+      x = h[from].pop();
+    if (!x) return;
+    h[to].push({ file, results, index });
+    setFile(x.file);
+    setResults(x.results);
+    choose(x.index);
+    setChoices([]);
+    clearStatus();
+  }
+  const undo = () => travel("past", "future"),
+    redo = () => travel("future", "past");
+  function choose(i) {
+    selectIndex(i);
+    setPage(Math.floor(i / pageSize));
+    setFilter("all");
+    setQuery("");
+  }
+  function metadata(values) {
+    setFile((f) => ({ ...f, ...values }));
+  }
+  function edit(op, i, x, y) {
+    if (busy) return;
+    try {
+      let next;
+      if (op === "time")
+        next = { file: { ...file, cues: retime(cues, i, x, y) }, results };
+      else if (op === "meta")
+        next = {
+          file: {
+            ...file,
+            cues: cues.map((c, j) => (i === j ? { ...c, ...x } : c)),
+          },
+          results,
+        };
+      else next = spliceCue(file, results, i, op === "merge", x);
+      record();
+      setFile(next.file);
+      setResults(next.results);
+      setChoices([]);
+      clearStatus();
+      choose(i);
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+  function setText(i, text) {
+    if (locked(i)) return;
+    if (!busy) record();
+    setResults((r) => updateCue(r, view, i, text, cues.length));
+  }
+  function sceneBatch(indices) {
+    const marks = new Set(indices);
+    record();
+    metadata({
+      cues: cues.map((c, i) => (marks.has(i) ? { ...c, scene: true } : c)),
+    });
+  }
+  function clearEdit() {
+    job.current++;
+    setMedia(null);
+    selectIndex(0);
+    setChoices([]);
+    notify("");
+    history.current = { past: [], future: [] };
+  }
+  function openProject(p) {
+    ++importId.current;
+    clearEdit();
+    setFile(p.file);
+    setFiles(p.files || []);
+    setId(p.id || crypto.randomUUID());
+    setResults(p.results);
+    setSource(p.source);
+    setPrefs({ ...defaults, ...p.prefs });
+    setTargets(p.targets);
+    setMode(p.mode);
+    setActive("");
+    setDraft(null);
+    resetView();
+    clearStatus();
+    navigate("studio");
+  }
+  function fresh() {
+    try {
+      localStorage.removeItem("subctrl-project");
+    } catch {}
+    ++importId.current;
+    clearEdit();
+    setFile(null);
+    setFiles([]);
+    setId(crypto.randomUUID());
+    setSource("");
+    setPrefs(defaults);
+    resetResults();
+    resetView();
+    setDraft(null);
+    navigate("studio");
+  }
+  function downloadProject(p) {
+    save(
+      new Blob([JSON.stringify(p)], { type: "application/json" }),
+      baseName(p.file.name) + ".subctrl",
+    );
+  }
+  async function go(next) {
+    if (busy && area !== next) return;
+    if (file && next === "library") {
+      try {
+        await write(snapshot);
+      } catch (e) {
+        setError(e.message);
+        return;
+      }
+    }
+    navigate(next);
+    setCacheOpen(false);
+    refreshCache();
+  }
+  function remember() {
+    checkpoint(snapshot)
+      .then(() => notify(tr("Version enregistrée", "Version saved")))
+      .catch((e) => setError(e.message));
+  }
+  async function memory() {
+    try {
+      const rows = lookupMemory(await projects(), snapshot, view);
+      const n = countTranslated(rows) - countTranslated(results[view]);
+      if (n > 0) {
+        record();
+        setResults({ ...results, [view]: rows });
+      }
+      notify(
+        n +
+          tr(
+            " correspondance(s) exacte(s) ajoutée(s).",
+            " exact matches added.",
+          ),
+      );
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+  useEffect(() => {
+    const handle = (e) => {
+      e.preventDefault();
+      setInstall(e);
+    };
+    window.addEventListener("beforeinstallprompt", handle);
+    return () => window.removeEventListener("beforeinstallprompt", handle);
+  }, []);
+  useEffect(() => {
+    const hot = (e) => {
+      if (
+        !file ||
+        area !== "studio" ||
+        busy ||
+        e.target.closest("input,textarea,select,[contenteditable]") ||
+        !(e.ctrlKey || e.metaKey)
+      )
+        return;
+      const k = e.key.toLowerCase();
+      if (k === "z" || k === "y") {
+        e.preventDefault();
+        if (k === "y" || e.shiftKey) redo();
+        else undo();
+      }
+    };
+    window.addEventListener("keydown", hot);
+    return () => window.removeEventListener("keydown", hot);
+  });
+  useEffect(
+    () => () => {
+      if (media?.url) URL.revokeObjectURL(media.url);
+    },
+    [media?.url],
+  );
+  useEffect(() => {
+    setChoices([]);
+  }, [index, view]);
+  async function linkMedia(f) {
+    const item = {
+      file: f,
+      url: URL.createObjectURL(f),
+      notice: "Décodage audio…",
+    };
+    setMedia(item);
+    try {
+      const audio = await decode(f);
+      setMedia((m) => (m === item ? { ...item, audio, notice: "" } : m));
+    } catch {
+      setMedia((m) =>
+        m === item
+          ? {
+              ...item,
+              notice: "Piste audio illisible. Essayez un fichier WAV.",
+            }
+          : m,
+      );
+    }
+  }
+  function extra(data, onDone) {
+    const w = new Worker(new URL("./translate.worker.js", import.meta.url), {
+      type: "module",
+    });
+    worker.current = w;
+    setBusy(true);
+    clearStatus();
+    setStatus(tr("Initialisation…", "Initializing…"));
+    const close = () => {
+      w.terminate();
+      worker.current = null;
+      setBusy(false);
+      refreshCache();
+    };
+    w.onerror = (e) => {
+      close();
+      setError(e.message || tr("Erreur du moteur", "Engine error"));
+      setStatus("");
+    };
+    w.onmessage = ({ data: d }) => {
+      if (w !== worker.current) return;
+      if (d.type === "download")
+        setStatus(d.file + " · " + Math.round(d.progress) + " %");
+      if (d.type === "speechProgress") {
+        setStatus(
+          d.phase === "whisper"
+            ? "Transcription · " + d.count + " segments"
+            : tr("Repérage des voix", "Identifying speakers"),
+        );
+        setProgress(d.progress);
+      }
+      if (d.type === "error") {
+        close();
+        setStatus("");
+        setError(d.message);
+      }
+      if (["transcript", "complete"].includes(d.type)) {
+        close();
+        setStatus("");
+        onDone(d);
+      }
+      if (d.type === "cue") onDone(d);
+    };
+    w.postMessage(data, data.audio ? [data.audio.buffer] : []);
+  }
+  async function transcribe(f) {
+    if (!f || busy) return;
+    const token = ++job.current;
+    setBusy(true);
+    clearStatus();
+    setStatus(tr("Décodage audio…", "Decoding audio…"));
+    try {
+      const audio = await decode(f);
+      if (token !== job.current) return;
+      const peaks = audio.slice();
+      extra({ audio, language: audioLang, diarize }, (d) => {
+        if (d.type !== "transcript") return;
+        const name = f.name.replace(/\.[^.]+$/, "") + ".srt";
+        openProject({
+          file: { name, cues: d.cues, original: d.cues.map((c) => c.text) },
+          results: {},
+          source: d.lang,
+          targets: targets.some((t) => t !== d.lang)
+            ? targets.filter((t) => t !== d.lang)
+            : [d.lang === "en" ? "fr" : "en"],
+          prefs,
+          mode,
+        });
+        setMedia({ file: f, url: URL.createObjectURL(f), audio: peaks });
+        if (d.warning) setError(d.warning);
+      });
+    } catch {
+      if (token === job.current) {
+        setBusy(false);
+        setStatus("");
+        setError(
+          tr(
+            "Décodage impossible. Essayez WAV ou MP3.",
+            "Decoding failed. Try WAV or MP3.",
+          ),
+        );
+      }
+    }
+  }
+  function compare() {
+    const i = index;
+    setChoices([]);
+    const run = (engine, next) =>
+      extra(
+        {
+          ...prefs,
+          characters,
+          engine,
+          refine: false,
+          source,
+          targets: [view],
+          texts: cues.map((c) => c.text),
+          times: cues.map((c) => c.time),
+          scenes: cues.map((c) => c.scene),
+          mode,
+          device,
+          existing: { [view]: cues.map((_, j) => (i === j ? "" : "skip")) },
+        },
+        (d) => {
+          if (d.type === "cue")
+            setChoices((rows) => [
+              ...rows,
+              { engine, text: d.text, i, lang: view },
+            ]);
+          if (d.type === "complete") {
+            const revised = d.changes?.find(
+              (c) => c.index === i && c.target === view,
+            );
+            if (revised)
+              setChoices((rows) =>
+                rows.map((r) =>
+                  r.engine === engine ? { ...r, text: revised.text } : r,
+                ),
+              );
+            if (next) next();
+          }
+        },
+      );
+    run(engine, () => run(alternate));
+  }
+  function downloadModel(key) {
+    extra({ downloadModel: key }, () =>
+      setStatus(tr("Téléchargement terminé", "Download complete")),
+    );
+  }
+  function exportTrack(lang) {
+    try {
+      const rows = lang ? results[lang] : cues.map((c) => c.text);
+      const data = serialize(format, cues, rows, lang || source, fps);
+      save(
+        new Blob([data], { type: "text/plain;charset=utf-8" }),
+        baseName(file.name) + "." + (lang || "original") + "." + format,
+      );
+    } catch (e) {
+      setError(e.message);
+    }
+  }
 
   const report = useMemo(() => {
     const variants = new Map();
@@ -345,12 +627,24 @@ function App() {
       variants.get(key).add(value);
     }
     return cues.map((c, i) => {
-      const list = issues(c, results[view]?.[i], cues[i - 1], view);
+      const list = issues(c, results[view]?.[i], cues[i - 1], view).map((t) =>
+        en
+          ? {
+              Manquant: "Missing",
+              Lisibilité: "Readability",
+              "Texte inchangé": "Unchanged text",
+              "Longueur atypique": "Unusual length",
+              "Chiffres différents": "Different numbers",
+              Minutage: "Timing",
+              Registre: "Register",
+            }[t] || t
+          : t,
+      );
       if (variants.get(plainText(c.text))?.size > 1)
-        list.push("Traductions divergentes");
+        list.push(tr("Traductions divergentes", "Inconsistent translations"));
       return list;
     });
-  }, [file, results, view]);
+  }, [file, results, view, locale]);
   function removeModel(id) {
     (async () => {
       const cache = await caches.open(cacheName);
@@ -359,7 +653,8 @@ function App() {
       await refreshCache();
     })().catch((e) => setError(e.message));
   }
-  function switchTo(item, batch = false) {clearEdit();
+  function switchTo(item, batch = false) {
+    clearEdit();
     setFiles((old) => [
       ...old.filter((x) => x !== item),
       { file, source, targets, results },
@@ -374,12 +669,16 @@ function App() {
   useEffect(() => {
     if (!file) return;
     const saveDraft = () => {
-      write(snapshot).then(()=>setStorageError(false)).catch(()=>setStorageError(true))
+      write(snapshot)
+        .then(() => setStorageError(false))
+        .catch(() => setStorageError(true));
       try {
         localStorage.setItem(
           "subctrl-project",
           JSON.stringify({
-            id, version:1, file,
+            id,
+            version: 1,
+            file,
             source,
             targets,
             results,
@@ -388,9 +687,10 @@ function App() {
             mode,
           }),
         );
-        setStorageError(false);
       } catch {
-        setStorageError(true);
+        try {
+          localStorage.removeItem("subctrl-project");
+        } catch {}
       }
     };
     const timer = setTimeout(saveDraft, 300);
@@ -399,7 +699,7 @@ function App() {
       clearTimeout(timer);
       window.removeEventListener("pagehide", saveDraft);
     };
-  }, [id,file, source, targets, results, files, prefs, mode]);
+  }, [id, file, source, targets, results, files, prefs, mode]);
   useEffect(() => {
     if (auto && !busy) {
       if (!source || !sourceValid || !selected.length) {
@@ -487,7 +787,11 @@ function App() {
     try {
       const parsed = parseFile(raw),
         lang = detectLanguage(parsed);
-      clearEdit();setId(crypto.randomUUID());setFiles([]);setPrefs({...prefs,gloss:""});setFile({ name, cues: parsed, original: parsed.map((c) => c.text) });
+      clearEdit();
+      setId(crypto.randomUUID());
+      setFiles([]);
+      setPrefs({ ...prefs, gloss: "" });
+      setFile({ name, cues: parsed, original: parsed.map((c) => c.text) });
       setSource(lang);
       setTargets((v) => {
         const keep = v.filter((t) => t !== lang);
@@ -503,10 +807,19 @@ function App() {
     if (!list.length || busy) return;
     const id = ++importId.current;
     try {
-      if(list.length===1){
-        const f=list[0]
-        if(/\.subctrl$/i.test(f.name)){const p=imported(await f.text());if(id===importId.current)openProject(p);return}
-        if(!/\.(srt|vtt|ass)$/i.test(f.name)&&(/^(video|audio)\//.test(f.type)||/\.(wav|mp3|mp4|mov|m4a|webm|flac)$/i.test(f.name)))return transcribe(f)
+      if (list.length === 1) {
+        const f = list[0];
+        if (/\.subctrl$/i.test(f.name)) {
+          const p = imported(await f.text());
+          if (id === importId.current) openProject(p);
+          return;
+        }
+        if (
+          !/\.(srt|vtt|ass)$/i.test(f.name) &&
+          (/^(video|audio)\//.test(f.type) ||
+            /\.(wav|mp3|mp4|mov|m4a|webm|flac)$/i.test(f.name))
+        )
+          return transcribe(f);
       }
       const items = await Promise.all(
         [...list].map(async (f) => {
@@ -540,11 +853,19 @@ function App() {
   }
   function changeSource(index, text) {
     if (busy || cues[index].text === text) return;
-    record();setChoices([]);const next = cues.map((c, i) => (i === index ? { ...c, text } : c));
+    record();
+    setChoices([]);
+    const next = cues.map((c, i) => (i === index ? { ...c, text } : c));
     setFile((f) => ({ ...f, cues: next }));
     setResults((r) =>
       affectedCues(cues, next, index, mode).reduce(
-        (result, i) => Object.fromEntries(Object.entries(invalidateCue(result,i)).map(([t,list])=>[t,locked(i,t)?result[t]:list])),
+        (result, i) =>
+          Object.fromEntries(
+            Object.entries(invalidateCue(result, i)).map(([t, list]) => [
+              t,
+              locked(i, t) ? result[t] : list,
+            ]),
+          ),
         r,
       ),
     );
@@ -556,12 +877,18 @@ function App() {
     );
     clearStatus();
   }
-  function stop() {job.current++;
+  function stop() {
+    job.current++;
     setAuto(false);
     worker.current?.terminate();
     worker.current = null;
     setBusy(false);
-    setStatus("Traitement arrêté · segments conservés.");
+    setStatus(
+      tr(
+        "Traitement arrêté · segments conservés.",
+        "Stopped · completed segments kept.",
+      ),
+    );
     refreshCache();
   }
   function start(restart = false, only = null, benchmark = false) {
@@ -578,7 +905,12 @@ function App() {
           }
         : restart
           ? Object.fromEntries(
-              Object.entries(results).map(([t,v])=>[t,selected.includes(t)?v.map((text,i)=>locked(i,t)?text:""):v]),
+              Object.entries(results).map(([t, v]) => [
+                t,
+                selected.includes(t)
+                  ? v.map((text, i) => (locked(i, t) ? text : ""))
+                  : v,
+              ]),
             )
           : results;
     const work = createWork(
@@ -587,12 +919,17 @@ function App() {
       cues.map((c) => c.text),
       existing,
     );
-    if (!work.length){setStatus("Tous les segments sont verrouillés.");return}
-    if(!benchmark)record();
+    if (!work.length) {
+      setStatus(
+        tr("Tous les segments sont verrouillés.", "All segments are locked."),
+      );
+      return;
+    }
+    if (!benchmark) record();
     if (restart) setResults(existing);
     clearStatus();
     setBusy(true);
-    setStatus("Initialisation du moteur…");
+    setStatus(tr("Initialisation du moteur…", "Starting engine…"));
     follow.current = true;
     setFilter("all");
     setQuery("");
@@ -612,7 +949,7 @@ function App() {
       switch (d.type) {
         case "loading":
           setStatus(
-            "Chargement du modèle " +
+            tr("Chargement du modèle ", "Loading model ") +
               d.pair.toUpperCase() +
               " · " +
               d.device.toUpperCase(),
@@ -620,7 +957,7 @@ function App() {
           break;
         case "download":
           setStatus(
-            "Modèle " +
+            tr("Modèle ", "Model ") +
               d.pair.toUpperCase() +
               " · " +
               d.file +
@@ -630,15 +967,23 @@ function App() {
           );
           break;
         case "ready":
-          setStatus("Traduction locale · " + d.device.toUpperCase());
+          setStatus(
+            tr("Traduction locale · ", "Local translation · ") +
+              d.device.toUpperCase(),
+          );
           break;
         case "fallback":
-          setStatus("WebGPU indisponible, passage au mode WASM.");
+          setStatus(
+            tr(
+              "WebGPU indisponible, passage au mode WASM.",
+              "WebGPU unavailable. Switching to WASM.",
+            ),
+          );
           break;
         case "progress":
           setProgress(Math.round((d.done / d.total) * 100));
           setStatus(
-            "Traduction " +
+            tr("Traduction ", "Translation ") +
               d.pair.toUpperCase() +
               " · " +
               d.device.toUpperCase() +
@@ -647,7 +992,7 @@ function App() {
                   Math.ceil(
                     ((d.elapsed / 1000) * (d.total - d.done)) / d.done,
                   ) +
-                  " s restantes"
+                  tr(" s restantes", " s left")
                 : ""),
           );
           break;
@@ -658,7 +1003,11 @@ function App() {
           );
           if (follow.current) setActive(d.target);
           break;
-        case "revision":setStatus("Révision Ollama · "+(d.index+1));break;
+        case "revision":
+          setStatus(
+            tr("Révision Ollama · ", "Ollama review · ") + (d.index + 1),
+          );
+          break;
         case "complete":
           if (!benchmark && d.changes?.length)
             setResults((old) => {
@@ -686,48 +1035,69 @@ function App() {
                   d.done +
                   " segments · " +
                   d.hits +
-                  " réutilisations",
+                  tr(" réutilisations", " reused"),
                 ...prev,
               ].slice(0, 6),
             );
           setProgress(100);
           setStatus(
             benchmark
-              ? "Test terminé · voir Performances"
-              : "Traduction terminée",
+              ? tr(
+                  "Test terminé · voir Performances",
+                  "Test complete · see Performance",
+                )
+              : tr("Traduction terminée", "Translation complete"),
           );
           finish();
           break;
         case "error":
           setAuto(false);
-          setError("Traduction interrompue : " + d.message);
-          setStatus("Segments déjà traduits conservés.");
+          setError(
+            tr("Traduction interrompue : ", "Translation interrupted · ") +
+              d.message,
+          );
+          setStatus(
+            tr(
+              "Segments déjà traduits conservés.",
+              "Existing translations kept.",
+            ),
+          );
           finish();
           break;
       }
     };
     w.onerror = (e) => {
       setAuto(false);
-      setError(e.message || "Impossible de démarrer le moteur.");
+      setError(
+        e.message ||
+          tr("Impossible de démarrer le moteur.", "Cannot start the engine."),
+      );
       finish();
     };
     w.postMessage({
       ...prefs,
+      characters,
+      speakers: cues.map((c) => c.speaker),
       source,
       targets: chosen,
       texts: (benchmark ? cues.slice(0, 3) : cues).map((c) => c.text),
       device,
       existing,
-      times: cues.map((c) => c.time),scenes:cues.map(c=>c.scene),
+      times: cues.map((c) => c.time),
+      scenes: cues.map((c) => c.scene),
       mode,
     });
   }
-  const filename = (t) => baseName(file.name) + "." + t + ".srt";
+  const filename = (t) =>
+    baseName(file.name).replace(/[\\/]/g, "_") + "." + t + ".srt";
   async function exportZip() {
     try {
       const zip = new JSZip();
       complete.forEach((t) =>
-        zip.file(filename(t).replace(/srt$/,format), serialize(format,cues,results[t],t,fps)),
+        zip.file(
+          filename(t).replace(/srt$/, format),
+          serialize(format, cues, results[t], t, fps),
+        ),
       );
       files.forEach((x, i) => {
         for (const [lang, rows] of Object.entries(x.results || {})) {
@@ -742,8 +1112,9 @@ function App() {
                 baseName(x.file.name).replace(/[\\/]/g, "_") +
                 "." +
                 lang +
-                "."+format,
-              serialize(format,x.file.cues,rows,lang,fps),
+                "." +
+                format,
+              serialize(format, x.file.cues, rows, lang, fps),
             );
         }
       });
@@ -765,18 +1136,56 @@ function App() {
             </span>
             Sub<span>CTRL</span>
           </a>
-          <nav>{[['studio','Studio'],['library','Bibliothèque'],['models','Modèles']].map(([key,title])=><button key={key} aria-pressed={key===area} disabled={busy} onClick={()=>go(key)}>{title}</button>)}</nav>
+          <nav>
+            {[
+              ["studio", "Studio"],
+              ["library", tr("Bibliothèque", "Library")],
+              ["models", tr("Modèles", "Models")],
+            ].map(([key, title]) => (
+              <button
+                key={key}
+                aria-pressed={key === area}
+                disabled={busy}
+                onClick={() => go(key)}
+              >
+                {title}
+              </button>
+            ))}
+          </nav>
           <div className="header-actions">
-          {install&&<button className="secondary" onClick={()=>{install.prompt();setInstall(null)}}>Installer</button>}
+            <select
+              aria-label="Interface"
+              value={locale}
+              onChange={(e) => {
+                setLocale(e.target.value);
+                changeLocale(e.target.value);
+              }}
+            >
+              <option value="fr">FR</option>
+              <option value="en">EN</option>
+            </select>
+            {install && (
+              <button
+                className="secondary"
+                onClick={() => {
+                  install.prompt();
+                  setInstall(null);
+                }}
+              >
+                {tr("Installer", "Install")}
+              </button>
+            )}
             <span className="local">
-              <span className="dot" /> 100 % local
+              <span className="dot" /> {tr("100 % local", "100% local")}
             </span>
             <button
               className="icon-btn"
-              title="Cache des modèles"
-              aria-label="Cache des modèles"
+              disabled={busy}
+              title={tr("Cache des modèles", "Model cache")}
+              aria-label={tr("Cache des modèles", "Model cache")}
               onClick={() => {
-                if(area!=="studio")navigate("studio");setCacheOpen(!cacheOpen);
+                if (area !== "studio") navigate("studio");
+                setCacheOpen(!cacheOpen);
                 refreshCache();
               }}
             >
@@ -784,8 +1193,8 @@ function App() {
             </button>
             <button
               className="icon-btn"
-              aria-label="Changer le thème"
-              title="Changer le thème"
+              aria-label={tr("Changer le thème", "Switch theme")}
+              title={tr("Changer le thème", "Switch theme")}
               onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
             >
               {theme === "dark" ? <Sun size={20} /> : <Moon size={20} />}
@@ -803,765 +1212,1246 @@ function App() {
         </div>
       </header>
       <main>
-        {area==='library'&&<Library open={openProject} newFile={fresh} download={downloadProject} current={id} remove={key=>{if(key===id){fresh();navigate('library')}if(key===id||draft?.id===key){localStorage.removeItem("subctrl-project");setDraft(null)}}}/>}
-        {area==='models'&&<Models {...{stats,busy,removeModel,inventory,status,stop,error}} download={downloadModel} select={engine=>{setPrefs({...prefs,engine});navigate('studio')}}/>}
-        <div hidden={area!=='studio'}>
-        {!file&&<section className="intro">
-          <div className="intro-copy">
-            <h1>
-              Traduisez vos <span>sous-titres.</span>
-            </h1>
-            <p>
-              Plusieurs langues, les mêmes timecodes. Directement dans votre
-              navigateur.
-            </p>
-          </div>
-          <div className="filmstrip" aria-hidden="true">
-            <div className="film-frame">
-              <Captions size={58} strokeWidth={1.2} />
-            </div>
-          </div>
-        </section>}
-        {cacheOpen && (
-          <section className="card cache">
-            <div>
-              <h2>Modèles locaux</h2>
-              <p>
-                Les poids partagés sont retirés pour toutes les langues
-                concernées.
-              </p>
-              {inventory.map((id) => (
-                <button
-                  key={id}
-                  className="secondary"
-                  disabled={busy}
-                  onClick={() => removeModel(id)}
-                >
-                  Retirer {id} ×
-                </button>
-              ))}
-              {!inventory.length && <p>Cache vide</p>}
-            </div>
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={async () => {
-                try {
-                  await caches.delete(cacheName);
-                  await refreshCache();
-                } catch (e) {
-                  setError(e.message);
-                }
-              }}
-            >
-              <RotateCcw size={15} /> Vider le cache
-            </button>
-          </section>
+        {area === "library" && (
+          <Library
+            open={openProject}
+            newFile={fresh}
+            download={downloadProject}
+            current={id}
+            remove={(key) => {
+              if (key === id) {
+                fresh();
+                navigate("library");
+              }
+              if (key === id || draft?.id === key) {
+                localStorage.removeItem("subctrl-project");
+                setDraft(null);
+              }
+            }}
+          />
         )}
-        <div className="workspace">
-          <aside className="card settings">
-            <h2>
-              <FileText size={19} /> Fichier source
-            </h2>
-            <input
-              type="file"
-              multiple
-              accept=".srt,.vtt,.ass,.subctrl,audio/*,video/*,application/x-subrip"
-              ref={input}
-              hidden
-              onChange={(e) => {
-                read(e.target.files);
-                e.target.value = "";
-              }}
-            />
-            {!file ? (
+        {area === "models" && (
+          <Models
+            {...{ stats, busy, removeModel, inventory, status, stop, error }}
+            download={downloadModel}
+            select={(engine) => {
+              setPrefs({ ...prefs, engine });
+              navigate("studio");
+            }}
+          />
+        )}
+        <div hidden={area !== "studio"}>
+          {!file && (
+            <section className="intro">
+              <div className="intro-copy">
+                <h1>
+                  {tr("Traduisez vos", "Translate your")}{" "}
+                  <span>{tr("sous-titres.", "subtitles.")}</span>
+                </h1>
+                <p>
+                  {tr(
+                    "Plusieurs langues, les mêmes timecodes. Directement dans votre navigateur.",
+                    "Multiple languages, same timecodes. Right in your browser.",
+                  )}
+                </p>
+              </div>
+              <div className="filmstrip" aria-hidden="true">
+                <div className="film-frame">
+                  <Captions size={58} strokeWidth={1.2} />
+                </div>
+              </div>
+            </section>
+          )}
+          {cacheOpen && (
+            <section className="card cache">
+              <div>
+                <h2>{tr("Modèles locaux", "Local models")}</h2>
+                <p>
+                  {tr(
+                    "Les poids partagés sont retirés pour toutes les langues concernées.",
+                    "Shared weights will be removed for all affected languages.",
+                  )}
+                </p>
+                {inventory.map((id) => (
+                  <button
+                    key={id}
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() => removeModel(id)}
+                  >
+                    {tr("Retirer", "Remove")} {id} ×
+                  </button>
+                ))}
+                {!inventory.length && <p>{tr("Cache vide", "Empty cache")}</p>}
+              </div>
               <button
-                className={"drop " + (drag ? "drag" : "")}
-                disabled={busy} onClick={() => input.current.click()}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setDrag(true);
-                }}
-                onDragLeave={() => setDrag(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setDrag(false);
-                  read(e.dataTransfer.files);
+                className="secondary"
+                disabled={busy}
+                onClick={async () => {
+                  try {
+                    await caches.delete(cacheName);
+                    await refreshCache();
+                  } catch (e) {
+                    setError(e.message);
+                  }
                 }}
               >
-                <span className="upload-icon">
-                  <Upload size={23} />
-                </span>
-                <strong>Déposez vos sous-titres ou un média</strong>
-                <small>SRT, VTT, ASS, .subctrl · audio ou vidéo</small>
+                <RotateCcw size={15} /> {tr("Vider le cache", "Clear cache")}
               </button>
-            ) : (
-              <div className="file-loaded">
-                <span className="file-icon">
-                  <FileText size={22} />
-                </span>
-                <div>
-                  <strong>{file.name}</strong>
-                  <small>{cues.length} sous-titres</small>
-                </div>
+            </section>
+          )}
+          <div className="workspace">
+            <aside className="card settings">
+              <h2>
+                <FileText size={19} /> {tr("Fichier source", "Source file")}
+              </h2>
+              <input
+                type="file"
+                multiple
+                accept=".srt,.vtt,.ass,.subctrl,audio/*,video/*,application/x-subrip"
+                ref={input}
+                hidden
+                onChange={(e) => {
+                  read(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+              {!file ? (
                 <button
-                  className="icon-btn"
-                  aria-label="Retirer le fichier"
+                  className={"drop " + (drag ? "drag" : "")}
                   disabled={busy}
-                  onClick={() => {
+                  onClick={() => input.current.click()}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDrag(true);
+                  }}
+                  onDragLeave={() => setDrag(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDrag(false);
+                    read(e.dataTransfer.files);
+                  }}
+                >
+                  <span className="upload-icon">
+                    <Upload size={23} />
+                  </span>
+                  <strong>
+                    {tr(
+                      "Déposez vos sous-titres ou un média",
+                      "Drop subtitles or media here",
+                    )}
+                  </strong>
+                  <small>
+                    {tr(
+                      "SRT, VTT, ASS, .subctrl · audio ou vidéo",
+                      "SRT, VTT, ASS, .subctrl · audio or video",
+                    )}
+                  </small>
+                </button>
+              ) : (
+                <div className="file-loaded">
+                  <span className="file-icon">
+                    <FileText size={22} />
+                  </span>
+                  <div>
+                    <strong>{file.name}</strong>
+                    <small>
+                      {cues.length} {tr("sous-titres", "subtitles")}
+                    </small>
+                  </div>
+                  <button
+                    className="icon-btn"
+                    aria-label={tr("Retirer le fichier", "Remove file")}
+                    disabled={busy}
+                    onClick={() => {
+                      if (
+                        !confirm(
+                          tr(
+                            "Fermer le projet ? Il restera dans la bibliothèque.",
+                            "Close this project? It will remain in the library.",
+                          ),
+                        )
+                      )
+                        return;
+                      write(snapshot)
+                        .then(fresh)
+                        .catch((e) => setError(e.message));
+                      return;
+                    }}
+                  >
+                    <X size={17} />
+                  </button>
+                </div>
+              )}
+              {!file && (
+                <details>
+                  <summary>
+                    {tr(
+                      "Transcription Whisper · audio / vidéo",
+                      "Whisper transcription · audio / video",
+                    )}
+                  </summary>
+                  <p className="hint">
+                    {tr(
+                      "Un média à la fois. Décodage en mémoire, selon les codecs du navigateur.",
+                      "One file at a time. Decoded in memory using browser codecs.",
+                    )}
+                  </p>
+                  <select
+                    disabled={busy}
+                    aria-label={tr("Langue audio", "Audio language")}
+                    value={audioLang}
+                    onChange={(e) => setAudioLang(e.target.value)}
+                  >
+                    <option value="">
+                      {tr("Détection automatique", "Auto-detect")}
+                    </option>
+                    {Object.entries(languages).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                  <label>
+                    <input
+                      disabled={busy}
+                      type="checkbox"
+                      checked={diarize}
+                      onChange={(e) => setDiarize(e.target.checked)}
+                    />
+                    {tr(
+                      "Repérer les voix par blocs de 10 s (PyAnnote)",
+                      "Identify voices in 10 s blocks (PyAnnote)",
+                    )}
+                  </label>
+                  <button
+                    disabled={busy}
+                    className="secondary"
+                    onClick={() => input.current.click()}
+                  >
+                    {tr("Importer et transcrire", "Import and transcribe")}
+                  </button>
+                </details>
+              )}
+              {!file && draft && (
+                <>
+                  <button
+                    className="secondary restart"
+                    onClick={() => {
+                      openProject(draft);
+                    }}
+                  >
+                    {tr("Reprendre", "Resume")} {draft.file.name}
+                  </button>
+                  <button
+                    className="link-button"
+                    onClick={() => {
+                      localStorage.removeItem("subctrl-project");
+                      setDraft(null);
+                    }}
+                  >
+                    {tr("Masquer la reprise", "Hide draft")}
+                  </button>
+                </>
+              )}
+              {file && (
+                <p className="hint">
+                  {storageError
+                    ? tr(
+                        "Stockage indisponible. Exportez avant de fermer.",
+                        "Storage unavailable. Export before closing.",
+                      )
+                    : tr(
+                        "Sauvegarde locale · bibliothèque",
+                        "Saved locally · library",
+                      )}
+                </p>
+              )}
+              {files.map((x, i) => (
+                <button
+                  key={i}
+                  className="link-button"
+                  disabled={busy}
+                  onClick={() => switchTo(x)}
+                >
+                  {x.file.name}{" "}
+                  {x.targets?.every((t) =>
+                    completeTranslation(x.results[t], x.file.cues.length),
+                  )
+                    ? "✓"
+                    : ""}
+                </button>
+              ))}
+              {!file && !busy && (
+                <button
+                  className="link-button"
+                  onClick={() => attach("exemple.srt", demo)}
+                >
+                  {tr("Essayer avec un fichier exemple", "Try a sample file")}{" "}
+                  <ArrowRight size={14} />
+                </button>
+              )}
+              <div className="rule" />
+              <h2>
+                <Languages size={19} /> {tr("Langues", "Languages")}
+              </h2>
+              <label htmlFor="source">
+                {tr("Langue d'origine", "Source language")}
+              </label>
+              <div className="select-wrap">
+                <select
+                  id="source"
+                  disabled={busy}
+                  value={source}
+                  onChange={(e) => {
                     if (
+                      Object.keys(results).length &&
                       !confirm(
-                        "Fermer le projet ? Il restera dans la bibliothèque.",
+                        tr(
+                          "Changer de langue effacera les traductions, y compris les verrouillages. Continuer ?",
+                          "Changing the language will clear translations, including locked segments. Continue?",
+                        ),
                       )
                     )
                       return;
-                    write(snapshot).then(fresh).catch(e=>setError(e.message));return;
+                    clearStatus();
+                    history.current = { past: [], future: [] };
+                    if (file)
+                      metadata({
+                        cues: cues.map((c) => ({ ...c, locks: [] })),
+                      });
+                    setSource(e.target.value);
+                    setTargets((t) => t.filter((x) => x !== e.target.value));
+                    resetResults();
                   }}
                 >
-                  <X size={17} />
-                </button>
-              </div>
-            )}
-            {!file&&<details><summary>Transcription Whisper · audio / vidéo</summary>
-            <p className="hint">Un média à la fois. Décodage en mémoire, selon les codecs du navigateur.</p>
-            <select disabled={busy} aria-label="Langue audio" value={audioLang} onChange={e=>setAudioLang(e.target.value)}><option value="">Détection automatique</option>{Object.entries(languages).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>
-            <label><input disabled={busy} type="checkbox" checked={diarize} onChange={e=>setDiarize(e.target.checked)}/>Repérer les voix par blocs de 10 s (PyAnnote)</label>
-            <button disabled={busy} className="secondary" onClick={()=>input.current.click()}>Importer et transcrire</button></details>}
-            {!file && draft && (
-              <>
-                <button
-                  className="secondary restart"
-                  onClick={() => {
-                    openProject(draft);
-                  }}
-                >
-                  Reprendre {draft.file.name}
-                </button>
-                <button
-                  className="link-button"
-                  onClick={() => {
-                    localStorage.removeItem("subctrl-project");
-                    setDraft(null);
-                  }}
-                >
-                  Masquer la reprise
-                </button>
-              </>
-            )}
-            {file && (
-              <p className="hint">
-                {storageError
-                  ? "Stockage indisponible. Exportez avant de fermer."
-                  : "Sauvegarde locale · bibliothèque"}
-              </p>
-            )}
-            {files.map((x, i) => (
-              <button
-                key={i}
-                className="link-button"
-                disabled={busy}
-                onClick={() => switchTo(x)}
-              >
-                {x.file.name}{" "}
-                {x.targets?.every((t) =>
-                  completeTranslation(x.results[t], x.file.cues.length),
-                )
-                  ? "✓"
-                  : ""}
-              </button>
-            ))}
-            {!file && !busy && (
-              <button
-                className="link-button"
-                onClick={() => attach("exemple.srt", demo)}
-              >
-                Essayer avec un fichier exemple <ArrowRight size={14} />
-              </button>
-            )}
-            <div className="rule" />
-            <h2>
-              <Languages size={19} /> Langues
-            </h2>
-            <label htmlFor="source">Langue d'origine</label>
-            <div className="select-wrap">
-              <select
-                id="source"
-                disabled={busy}
-                value={source}
-                onChange={(e) => {
-                  if(Object.keys(results).length&&!confirm("Changer de langue effacera les traductions, y compris les verrouillages. Continuer ?"))return;clearStatus();history.current={past:[],future:[]};if(file)metadata({cues:cues.map(c=>({...c,locks:[]}))});setSource(e.target.value);
-                  setTargets((t) => t.filter((x) => x !== e.target.value));
-                  resetResults();
-                }}
-              >
-                <option value="">Choisir une langue</option>
-                {Object.entries(languages).map(([id, l]) => (
-                  <option key={id} value={id}>
-                    {l}
+                  <option value="">
+                    {tr("Choisir une langue", "Choose a language")}
                   </option>
-                ))}
-              </select>
-              <ChevronDown size={16} />
-            </div>
-            <div className="label-row">
-              <label htmlFor="language-search">Langues cibles</label>
-              <small>{selected.length} sélectionnée(s)</small>
-            </div>
-            <div className="search-field">
-              <Search size={16} />
-              <input
-                id="language-search"
-                placeholder="Rechercher une langue"
-                value={languageQuery}
-                onChange={(e) => setLanguageQuery(e.target.value)}
-              />
-            </div>
-            <div className="language-grid language-scroll">
-              {shownLanguages.map(([id, l]) => (
-                <button
-                  key={id}
-                  disabled={busy}
-                  aria-pressed={targets.includes(id)}
-                  className={
-                    "language " + (targets.includes(id) ? "selected" : "")
-                  }
-                  onClick={() => toggleTarget(id)}
-                >
-                  <span className="lang-code">{id.toUpperCase()}</span>
-                  <span className="language-name">{l}</span>
-                  {targets.includes(id) && <Check size={14} />}
-                </button>
-              ))}
-            </div>
-            {busy ? (
-              <button className="primary stop" onClick={stop}>
-                <X size={17} /> Arrêter
-              </button>
-            ) : (
-              <button
-                className="primary"
-                disabled={
-                  !file ||
-                  !source ||
-                  !selected.length ||
-                  !sourceValid ||
-                  !missing.length
-                }
-                onClick={() => start(false)}
-              >
-                <Languages size={19} />{" "}
-                {doneCount && missing.length
-                  ? "Compléter / reprendre"
-                  : !missing.length && selected.length
-                    ? "Traduit"
-                    : "Traduire" +
-                      (selected.length > 1
-                        ? " en " + selected.length + " langues"
-                        : "")}
-                <ArrowRight size={18} />
-              </button>
-            )}
-            <div className="rule" />
-            <h2>
-              <Monitor size={19} /> Moteur local
-            </h2>
-            <Settings {...{ prefs, setPrefs, cues, busy }} />
-            <div hidden={engine === "ollama"}>
-              <div className="select-wrap">
-                <select
-                  aria-label="Moteur local"
-                  value={device}
-                  disabled={busy}
-                  onChange={(e) => setDevice(e.target.value)}
-                >
-                  <option value="auto">Automatique (WebGPU / WASM)</option>
-                  <option value="wasm">WASM · processeur</option>
-                  <option value="webgpu">WebGPU · carte graphique</option>
+                  {Object.entries(languages).map(([id, l]) => (
+                    <option key={id} value={id}>
+                      {l}
+                    </option>
+                  ))}
                 </select>
                 <ChevronDown size={16} />
               </div>
-            </div>
-            <label htmlFor="context">Contexte de traduction</label>
-            <div className="select-wrap">
-              <select
-                id="context"
-                value={mode}
-                disabled={busy}
-                onChange={(e) => {
-                  setMode(e.target.value);
-                  clearStatus();
-                }}
-              >
-                <option value="sliding">Cinéma · ±10 segments max.</option>
-                <option value="context">Équilibré · jusqu’à 6 segments</option>
-                <option value="sentence">Phrases complètes</option>
-                <option value="segment">Rapide · segment par segment</option>
-              </select>
-              <ChevronDown size={16} />
-            </div>
-            <p className="hint context-note">
-              {mode === "sliding"
-                ? "Fenêtre glissante limitée à 400 caractères autour de la phrase."
-                : mode === "context"
-                  ? "Traduit les phrases voisines ensemble, puis répartit le texte sur les timecodes d’origine."
-                  : mode === "sentence"
-                    ? "Regroupe les segments qui composent une même phrase."
-                    : "Traduit chaque segment indépendamment."}{" "}
-              {mode !== "segment" &&
-                "Relisez le découpage. Modifier une phrase partagée réinitialise ses traductions."}
-              {doneCount > 0 &&
-                " Pour appliquer ce réglage aux résultats existants, utilisez Tout retraduire."}
-            </p>
-            <p className="engine-note">
-              <Zap size={15} />{" "}
-              {engine !== "marian" ? (
-                engines[engine].label +
-                (inventory.includes(engines[engine].id)
-                  ? " · en cache"
-                  : engine === "ollama"
-                    ? ""
-                    : " · plusieurs centaines de Mo")
-              ) : (
-                <>
-                  MarianMT · INT8{" "}
-                  {models.length > 0 &&
-                    "· " +
-                      (mb ? "~" + mb + " Mo à télécharger" : "poids en cache")}
-                </>
-              )}
-            </p>
-            {engine === "marian" &&
-              source &&
-              missing.some((t) => route(source, t).length > 1) && (
-                <p className="hint">
-                  Certaines traductions passent par l'anglais.
-                </p>
-              )}
-            {file && !sourceValid && (
-              <p className="hint warning">
-                Complétez les segments source vides.
-              </p>
-            )}
-            {!busy && doneCount > 0 && (
-              <button
-                className="secondary restart"
-                disabled={!sourceValid || !selected.length}
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      "Relancer toutes les traductions sélectionnées ? Les traductions non verrouillées seront remplacées.",
-                    )
-                  )
-                    start(true);
-                }}
-              >
-                <RefreshCw size={15} /> Tout retraduire
-              </button>
-            )}
-            {files.length > 0 && (
-              <button
-                className="secondary restart"
-                disabled={busy || !sourceValid || !source || !selected.length}
-                onClick={() => setAuto(true)}
-              >
-                Traduire le lot · même langue source
-              </button>
-            )}
-            <button
-              className="link-button"
-              disabled={busy || !sourceValid || !source || !view}
-              onClick={() => start(false, null, true)}
-            >
-              Tester le modèle sur 3 segments
-            </button>
-            {stats.length > 0 && (
-              <details>
-                <summary>Performances · chargement inclus</summary>
-                {stats.map((v, i) => (
-                  <p key={i} className="hint">
-                    {v}
-                  </p>
-                ))}
-              </details>
-            )}
-            <div className="privacy">
-              <Lock size={15} /> Aucun sous-titre envoyé sur Internet.
-            </div>
-          </aside>
-          <section className="card preview">
-            <div className="preview-head">
-              <div>
-                <h2>Aperçu des sous-titres</h2>
-                <p>
-                  {file
-                    ? cues.length +
-                      " segments · " +
-                      changed +
-                      " modifié(s)"
-                    : "Importez des sous-titres pour commencer."}
-                </p>
+              <div className="label-row">
+                <label htmlFor="language-search">
+                  {tr("Langues cibles", "Target languages")}
+                </label>
+                <small>
+                  {selected.length} {tr("sélectionnée(s)", "selected")}
+                </small>
               </div>
-              <div className="preview-actions">
-              {file&&<><select aria-label="Format d’export" value={format} onChange={e=>setFormat(e.target.value)}>{['srt','vtt','ass','fcpxml'].map(f=><option key={f} value={f}>{f.toUpperCase()}</option>)}</select>{format==='fcpxml'&&<select aria-label="Cadence" value={fps} onChange={e=>setFps(+e.target.value)}>{[24,25,30,50,60].map(f=><option key={f} value={f}>{f} fps</option>)}</select>}</>}
-                {file && (
+              <div className="search-field">
+                <Search size={16} />
+                <input
+                  id="language-search"
+                  placeholder={tr("Rechercher une langue", "Search languages")}
+                  value={languageQuery}
+                  onChange={(e) => setLanguageQuery(e.target.value)}
+                />
+              </div>
+              <div className="language-grid language-scroll">
+                {shownLanguages.map(([id, l]) => (
                   <button
-                    className="secondary"
-                    disabled={!sourceValid}
-                    onClick={()=>exportTrack(null)}
+                    key={id}
+                    disabled={busy}
+                    aria-pressed={targets.includes(id)}
+                    className={
+                      "language " + (targets.includes(id) ? "selected" : "")
+                    }
+                    onClick={() => toggleTarget(id)}
                   >
-                    <Download size={16} /> Original
+                    <span className="lang-code">{id.toUpperCase()}</span>
+                    <span className="language-name">{l}</span>
+                    {targets.includes(id) && <Check size={14} />}
                   </button>
-                )}
-                {complete.length > 0 && (
-                  <button className="secondary" onClick={exportZip}>
-                    <Download size={16} /> {files.length ? "ZIP du lot" : "ZIP"}
-                  </button>
-                )}
+                ))}
               </div>
-            </div>
-            {error && (
-              <div role="alert" className="error">
-                <CircleAlert size={18} />
-                <span>{error}</span>
-                <button
-                  className="icon-btn"
-                  aria-label="Fermer l'erreur"
-                  onClick={() => setError("")}
-                >
-                  <X size={15} />
+              {busy ? (
+                <button className="primary stop" onClick={stop}>
+                  <X size={17} /> {tr("Arrêter", "Stop")}
                 </button>
-              </div>
-            )}
-            {(busy || status) && (
-              <div className="progress-box" role="status">
-                <div>
-                  <span>{status}</span>
-                  <strong>{progress}%</strong>
-                </div>
-                <progress value={progress} max="100" />
-              </div>
-            )}
-            {!file ? (
-              <div className="empty">
-                <div className="empty-icon">
-                  <Captions size={37} strokeWidth={1.5} />
-                </div>
-                <h3>Vos sous-titres, ici.</h3>
-                <p>
-                  Le texte original et les traductions apparaîtront côte à côte
-                  pour faciliter la relecture.
-                </p>
-              </div>
-            ) : (
-              <>
-<div className="bar project">
-<b>{file.title||file.name}</b>
-<button onClick={remember}>Enregistrer une version</button>
-<button onClick={()=>downloadProject(snapshot)}>Exporter .subctrl</button>
-{message&&<small>{message}</small>}
-</div>
-<Timeline {...{cues,index,choose,media,busy,edit,undo,redo,metadata,sceneBatch}} setMedia={linkMedia} values={results[view]} history={{undo:history.current.past.length,redo:history.current.future.length}}/>
-<div className="tools">
-<details><summary>Film et personnages</summary>
-<div className="bar">
-{[['title','Titre'],['series','Série'],['season','Saison'],['episode','Épisode']].map(([key,label])=><label key={key}>{label}<input disabled={busy} value={file[key]||''} onChange={e=>metadata({[key]:e.target.value})}/></label>)}
-<label>Personnage · {index+1}<input disabled={busy} list="names" key={index+'-'+cues[index].speaker} defaultValue={cues[index].speaker||''} onBlur={e=>{if(e.target.value!==(cues[index].speaker||''))edit('meta',index,{speaker:e.target.value})}}/></label>
-<datalist id="names">{speakers(cues).map(v=><option key={v}>{v}</option>)}</datalist>
-<button disabled={busy||!file.series||!source||!view} onClick={memory}>Réutiliser les traductions verrouillées de la série</button>
-</div>
-<p className="hint">{speakers(cues).join(' · ')}</p>
-</details>
-<details><summary>Comparer les modèles</summary>
-<div className="bar">{engines[engine].label} + <select value={alternate} onChange={e=>setAlternate(e.target.value)}>{Object.entries(engines).map(([k,m])=><option key={k} value={k}>{m.label}</option>)}</select>
-<button disabled={busy||!sourceValid||!source||!view||engine===alternate} onClick={compare}>Comparer le segment {index+1}</button></div>
-<div className="variants">{choices.filter(c=>c.i===index&&c.lang===view).map(c=><article key={c.engine}><b>{engines[c.engine].label}</b><p dir="auto">{c.text}</p><button disabled={busy||locked(index)} className="secondary" onClick={()=>setText(index,c.text)}>Utiliser</button></article>)}</div>
-</details>
-</div>
-
-                <div className="tools">
-
-                  <details>
-                    <summary>
-                      Révision · {report.filter((r) => r.length).length} à
-                      vérifier
-                    </summary>
-                    <p className="hint">
-                      Utilisez la recherche pour remplacer dans toute la
-                      traduction affichée.
-                    </p>
-                    <input
-                      placeholder="Remplacer par…"
-                      value={replacement}
-                      onChange={(e) => setReplacement(e.target.value)}
-                    />
-                    <button
-                      className="secondary"
-                      disabled={
-                        busy || !query.trim() || !view || !results[view]
-                      }
-                      onClick={() => {
-                        if (
-                          confirm(
-                            "Remplacer toutes les occurrences exactes de « " +
-                              query +
-                              " » ?",
-                          )
-                        )
-                          {record();setResults((r) => ({
-                            ...r,
-                            [view]: r[view].map((v,i) => locked(i)?v:
-                              v.replaceAll(query, () => replacement),
-                            ),
-                          }));}
-                      }}
-                    >
-                      Tout remplacer
-                    </button>
-                    <button
-                      className="secondary"
-                      onClick={() =>
-                        save(
-                          new Blob([
-                            JSON.stringify(
-                              cues.map((c, i) => ({
-                                id: c.id,
-                                time: c.time,
-                                issues: report[i],
-                              })),
-                              null,
-                              2,
-                            ),
-                          ]),
-                          "controle-" + view + ".json",
-                        )
-                      }
-                    >
-                      Rapport qualité
-                    </button>
-                  </details>
-                </div>
-                <div className="tabs">
-                  <span className="tab source-tab">
-                    {languages[source] || "Original"} <small>Source</small>
-                  </span>
-                  {selected.map((t) => (
-                    <button
-                      key={t}
-                      className={"tab " + (view === t ? "current" : "")}
-                      onClick={() => {
-                        setActive(t);
-                        follow.current = false;
-                        setPage(0);
-                      }}
-                    >
-                      {languages[t]}{" "}
-                      {complete.includes(t) ? (
-                        <Check size={13} />
-                      ) : (
-                        <small>
-                          {countTranslated(results[t])}/{cues.length}
-                        </small>
-                      )}
-                    </button>
-                  ))}
-                </div>
-                <div className="review-toolbar">
-                  <div className="search-field">
-                    <Search size={15} />
-                    <input
-                      aria-label="Rechercher un sous-titre"
-                      placeholder="Rechercher un sous-titre…"
-                      value={query}
-                      onChange={(e) => {
-                        setQuery(e.target.value);
-                        setPage(0);
-                      }}
-                    />
-                  </div>
+              ) : (
+                <button
+                  className="primary"
+                  disabled={
+                    !file ||
+                    !source ||
+                    !selected.length ||
+                    !sourceValid ||
+                    !missing.length
+                  }
+                  onClick={() => start(false)}
+                >
+                  <Languages size={19} />{" "}
+                  {doneCount && missing.length
+                    ? tr("Compléter / reprendre", "Complete / resume")
+                    : !missing.length && selected.length
+                      ? tr("Traduit", "Translated")
+                      : tr("Traduire", "Translate") +
+                        (selected.length > 1
+                          ? " en " + selected.length + " langues"
+                          : "")}
+                  <ArrowRight size={18} />
+                </button>
+              )}
+              <div className="rule" />
+              <h2>
+                <Monitor size={19} /> {tr("Moteur local", "Local engine")}
+              </h2>
+              <Settings {...{ prefs, setPrefs, cues, busy }} />
+              <div hidden={engine === "ollama"}>
+                <div className="select-wrap">
                   <select
-                    aria-label="Filtrer les sous-titres"
-                    value={filter}
-                    onChange={(e) => {
-                      setFilter(e.target.value);
-                      setPage(0);
-                    }}
+                    aria-label={tr("Moteur local", "Local engine")}
+                    value={device}
+                    disabled={busy}
+                    onChange={(e) => setDevice(e.target.value)}
                   >
-                    <option value="all">Tous les segments</option>
-                    <option value="missing">À traduire</option>
-                    <option value="quality">Toutes les alertes</option>
-                    <option value="review">À vérifier (lisibilité)</option>
+                    <option value="auto">
+                      {tr(
+                        "Automatique (WebGPU / WASM)",
+                        "Automatic (WebGPU / WASM)",
+                      )}
+                    </option>
+                    <option value="wasm">
+                      {tr("WASM · processeur", "WASM · CPU")}
+                    </option>
+                    <option value="webgpu">
+                      {tr("WebGPU · carte graphique", "WebGPU · GPU")}
+                    </option>
                   </select>
+                  <ChevronDown size={16} />
                 </div>
-                <div className="table-scroll">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Timecode</th>
-                        <th>
-                          <span className="edit-heading">
-                            Original <Pencil size={12} />
-                          </span>
-                        </th>
-                        <th>{view ? languages[view] : "Traduction"}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {displayRows
-                        .slice(
-                          currentPage * pageSize,
-                          (currentPage + 1) * pageSize,
+              </div>
+              <label htmlFor="context">
+                {tr("Contexte de traduction", "Translation context")}
+              </label>
+              <div className="select-wrap">
+                <select
+                  id="context"
+                  value={mode}
+                  disabled={busy}
+                  onChange={(e) => {
+                    setMode(e.target.value);
+                    clearStatus();
+                  }}
+                >
+                  <option value="sliding">
+                    {tr(
+                      "Cinéma · ±10 segments max.",
+                      "Cinema · up to ±10 segments",
+                    )}
+                  </option>
+                  <option value="context">
+                    {tr(
+                      "Équilibré · jusqu’à 6 segments",
+                      "Balanced · up to 6 segments",
+                    )}
+                  </option>
+                  <option value="sentence">
+                    {tr("Phrases complètes", "Full sentences")}
+                  </option>
+                  <option value="segment">
+                    {tr(
+                      "Rapide · segment par segment",
+                      "Fast · individual segments",
+                    )}
+                  </option>
+                </select>
+                <ChevronDown size={16} />
+              </div>
+              <p className="hint context-note">
+                {mode === "sliding"
+                  ? tr(
+                      "Fenêtre glissante limitée à 400 caractères autour de la phrase.",
+                      "Sliding window of up to 400 characters around each sentence.",
+                    )
+                  : mode === "context"
+                    ? tr(
+                        "Traduit les phrases voisines ensemble, puis répartit le texte sur les timecodes d’origine.",
+                        "Translates adjacent sentences together, then redistributes text across the original timecodes.",
+                      )
+                    : mode === "sentence"
+                      ? tr(
+                          "Regroupe les segments qui composent une même phrase.",
+                          "Combines segments from the same sentence.",
                         )
-                        .map(({ cue: c, index: i }) => {
-                          const text = results[view]?.[i] || "",
-                            edited = c.text !== file.original[i];
-                          return (
-                            <tr key={i} className={index===i?"picked":""} onFocus={()=>selectIndex(i)}>
-                              <td>
-                                <button className="cue-id" onClick={()=>selectIndex(i)}>{c.scene?"◆ ":""}{c.id} {c.speaker}</button>
-                                <code>{c.time.split(/\s+-->\s+/)[0]}</code>
-                                <code className="endtime">
-                                  {c.time.split(/\s+-->\s+/)[1]}
-                                </code>
-                                {edited && (
-                                  <button
-                                    className="reset-cue"
-                                    disabled={busy}
-                                    title="Restaurer le texte importé"
-                                    aria-label={"Restaurer original " + c.id}
-                                    onClick={() =>
-                                      changeSource(i, file.original[i])
-                                    }
-                                  >
-                                    <RotateCcw size={13} /> Restaurer
-                                  </button>
-                                )}
-                                {view && source && (
-                                  <button
-                                    className="reset-cue"
-                                    disabled={busy || !sourceValid||locked(i)}
-                                    onClick={() => {
-                                      if (
-                                        !text ||
-                                        confirm("Remplacer cette traduction ?")
-                                      )
-                                        start(false, i);
-                                    }}
-                                  >
-                                    Retraduire
-                                  </button>
-                                )}
-                              </td>
-                              <td>
-                                <textarea
-                                  className={edited ? "source-edited" : ""}
-                                  aria-label={"Original " + c.id}
-                                  disabled={busy}
-                                  dir="auto"
-                                  rows={Math.max(
-                                    2,
-                                    Math.ceil(c.text.length / 45),
-                                  )}
-                                  value={c.text}
-                                  onChange={(e) =>
-                                    changeSource(i, e.target.value)
-                                  }
-                                />
-                                <Metric cue={c} text={c.text} />
-                              </td>
-                              <td>
-                                {view && (isTranslated(text) || !busy) ? (
-                                  <>
-                                    <textarea
-                                      aria-label={"Traduction " + c.id}
-                                      dir="auto"
-                                      placeholder="À traduire"
-                                      rows={Math.max(
-                                        2,
-                                        Math.ceil(text.length / 45),
-                                      )}
-                                      value={text} readOnly={!!locked(i)} onChange={e=>setText(i,e.target.value)}
-                                    />
-                                    {text && (
-                                      <>
-                                        <button className="reset-cue" disabled={busy} aria-pressed={!!locked(i)} onClick={()=>edit('meta',i,{locks:locked(i)?c.locks.filter(k=>k!==view):[...(c.locks||[]),view]})}><Lock size={12}/>{locked(i)?"Déverrouiller":"Verrouiller"}</button>
-                                        <Metric cue={c} text={text} />
-                                        <small className="warning">
-                                          {report[i].join(" · ")}
-                                        </small>
-                                      </>
-                                    )}
-                                  </>
-                                ) : (
-                                  <span className="placeholder pending-cue">
-                                    {busy ? "En attente…" : "—"}
-                                  </span>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                    </tbody>
-                  </table>
-                  {!displayRows.length && (
-                    <p className="no-rows">Aucun segment correspondant.</p>
+                      : tr(
+                          "Traduit chaque segment indépendamment.",
+                          "Translates each segment independently.",
+                        )}{" "}
+                {mode !== "segment" &&
+                  tr(
+                    "Relisez le découpage. Modifier une phrase partagée réinitialise ses traductions.",
+                    "Check line breaks. Editing a shared sentence resets its translations.",
+                  )}
+                {doneCount > 0 &&
+                  tr(
+                    " Pour appliquer ce réglage aux résultats existants, utilisez Tout retraduire.",
+                    " Use Retranslate all to apply this setting to existing translations.",
+                  )}
+              </p>
+              <p className="engine-note">
+                <Zap size={15} />{" "}
+                {engine !== "marian" ? (
+                  engines[engine].label +
+                  (inventory.includes(engines[engine].id)
+                    ? tr(" · en cache", " · cached")
+                    : engine === "ollama"
+                      ? ""
+                      : tr(
+                          " · plusieurs centaines de Mo",
+                          " · several hundred MB",
+                        ))
+                ) : (
+                  <>
+                    MarianMT · INT8{" "}
+                    {models.length > 0 &&
+                      "· " +
+                        (mb
+                          ? "~" +
+                            mb +
+                            tr(" Mo à télécharger", " MB to download")
+                          : tr("poids en cache", "cached weights"))}
+                  </>
+                )}
+              </p>
+              {engine === "marian" &&
+                source &&
+                missing.some((t) => route(source, t).length > 1) && (
+                  <p className="hint">
+                    {tr(
+                      "Certaines traductions passent par l'anglais.",
+                      "Some translations go through English.",
+                    )}
+                  </p>
+                )}
+              {file && !sourceValid && (
+                <p className="hint warning">
+                  {tr(
+                    "Complétez les segments source vides.",
+                    "Fill in empty source segments.",
+                  )}
+                </p>
+              )}
+              {!busy && doneCount > 0 && (
+                <button
+                  className="secondary restart"
+                  disabled={!sourceValid || !selected.length}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        tr(
+                          "Relancer toutes les traductions sélectionnées ? Les traductions non verrouillées seront remplacées.",
+                          "Retranslate all selected languages? Unlocked translations will be replaced.",
+                        ),
+                      )
+                    )
+                      start(true);
+                  }}
+                >
+                  <RefreshCw size={15} />{" "}
+                  {tr("Tout retraduire", "Retranslate all")}
+                </button>
+              )}
+              {files.length > 0 && (
+                <button
+                  className="secondary restart"
+                  disabled={busy || !sourceValid || !source || !selected.length}
+                  onClick={() => setAuto(true)}
+                >
+                  {tr(
+                    "Traduire le lot · même langue source",
+                    "Translate batch · same source language",
+                  )}
+                </button>
+              )}
+              <button
+                className="link-button"
+                disabled={busy || !sourceValid || !source || !view}
+                onClick={() => start(false, null, true)}
+              >
+                {tr("Tester le modèle sur 3 segments", "Test on 3 segments")}
+              </button>
+              {stats.length > 0 && (
+                <details>
+                  <summary>
+                    {tr(
+                      "Performances · chargement inclus",
+                      "Performance · includes loading",
+                    )}
+                  </summary>
+                  {stats.map((v, i) => (
+                    <p key={i} className="hint">
+                      {v}
+                    </p>
+                  ))}
+                </details>
+              )}
+              <div className="privacy">
+                <Lock size={15} />{" "}
+                {tr(
+                  "Aucun sous-titre envoyé sur Internet.",
+                  "Subtitles stay on this device.",
+                )}
+              </div>
+            </aside>
+            <section className="card preview">
+              <div className="preview-head">
+                <div>
+                  <h2>{tr("Aperçu des sous-titres", "Subtitle preview")}</h2>
+                  <p>
+                    {file
+                      ? cues.length +
+                        " segments · " +
+                        changed +
+                        tr(" modifié(s)", " edited")
+                      : tr(
+                          "Importez des sous-titres pour commencer.",
+                          "Import subtitles to get started.",
+                        )}
+                  </p>
+                </div>
+                <div className="preview-actions">
+                  {file && (
+                    <>
+                      <select
+                        aria-label={tr("Format d’export", "Export format")}
+                        value={format}
+                        onChange={(e) => setFormat(e.target.value)}
+                      >
+                        {["srt", "vtt", "ass", "fcpxml"].map((f) => (
+                          <option key={f} value={f}>
+                            {f.toUpperCase()}
+                          </option>
+                        ))}
+                      </select>
+                      {format === "fcpxml" && (
+                        <select
+                          aria-label={tr("Cadence", "Frame rate")}
+                          value={fps}
+                          onChange={(e) => setFps(+e.target.value)}
+                        >
+                          {[24, 25, 30, 50, 60].map((f) => (
+                            <option key={f} value={f}>
+                              {f} fps
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </>
+                  )}
+                  {file && (
+                    <button
+                      className="secondary"
+                      disabled={!sourceValid}
+                      onClick={() => exportTrack(null)}
+                    >
+                      <Download size={16} /> Original
+                    </button>
+                  )}
+                  {complete.length > 0 && (
+                    <button className="secondary" onClick={exportZip}>
+                      <Download size={16} />{" "}
+                      {files.length ? tr("ZIP du lot", "Batch ZIP") : "ZIP"}
+                    </button>
                   )}
                 </div>
-                <div className="pagination">
-                  <small>
-                    {displayRows.length ? currentPage * pageSize + 1 : 0}–
-                    {Math.min((currentPage + 1) * pageSize, displayRows.length)}{" "}
-                    sur {displayRows.length} segments
-                  </small>
-                  <div>
-                    <button
-                      className="icon-btn"
-                      aria-label="Page précédente"
-                      disabled={currentPage === 0}
-                      onClick={() => setPage(currentPage - 1)}
-                    >
-                      <ChevronLeft size={17} />
-                    </button>
-                    <span>
-                      {currentPage + 1}/{pageCount}
-                    </span>
-                    <button
-                      className="icon-btn"
-                      aria-label="Page suivante"
-                      disabled={currentPage >= pageCount - 1}
-                      onClick={() => setPage(currentPage + 1)}
-                    >
-                      <ChevronRight size={17} />
-                    </button>
-                  </div>
-                </div>
-                <div className="export-bar">
-                  <span>
-                    {complete.length === selected.length &&
-                    selected.length > 0 ? (
-                      <Check size={16} />
-                    ) : (
-                      <Languages size={16} />
-                    )}{" "}
-                    {doneCount}/{cues.length * selected.length} segments ·{" "}
-                    {complete.length}/{selected.length} langues
-                  </span>
+              </div>
+              {error && (
+                <div role="alert" className="error">
+                  <CircleAlert size={18} />
+                  <span>{error}</span>
                   <button
-                    className="secondary"
-                    disabled={!complete.includes(view)}
-                    onClick={() => exportTrack(view)}
+                    className="icon-btn"
+                    aria-label={tr("Fermer l'erreur", "Dismiss error")}
+                    onClick={() => setError("")}
                   >
-                    <Download size={16} /> Exporter {view?.toUpperCase()} .{format}
+                    <X size={15} />
                   </button>
                 </div>
-              </>
-            )}
-          </section>
+              )}
+              {(busy || status) && (
+                <div className="progress-box" role="status">
+                  <div>
+                    <span>{status}</span>
+                    <strong>{progress}%</strong>
+                  </div>
+                  <progress value={progress} max="100" />
+                </div>
+              )}
+              {!file ? (
+                <div className="empty">
+                  <div className="empty-icon">
+                    <Captions size={37} strokeWidth={1.5} />
+                  </div>
+                  <h3>
+                    {tr("Vos sous-titres, ici.", "Your subtitles go here.")}
+                  </h3>
+                  <p>
+                    {tr(
+                      "Le texte original et les traductions apparaîtront côte à côte pour faciliter la relecture.",
+                      "The original text and translations will appear side by side for review.",
+                    )}
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="bar project">
+                    <b>{file.title || file.name}</b>
+                    <button onClick={remember}>
+                      {tr("Enregistrer une version", "Save version")}
+                    </button>
+                    <button onClick={() => downloadProject(snapshot)}>
+                      {tr("Exporter .subctrl", "Export .subctrl")}
+                    </button>
+                    {message && <small>{message}</small>}
+                  </div>
+                  {area === "studio" && (
+                    <Timeline
+                      {...{
+                        cues,
+                        index,
+                        choose,
+                        media,
+                        busy,
+                        edit,
+                        undo,
+                        redo,
+                        metadata,
+                        sceneBatch,
+                      }}
+                      setMedia={linkMedia}
+                      values={results[view]}
+                      history={{
+                        undo: history.current.past.length,
+                        redo: history.current.future.length,
+                      }}
+                    />
+                  )}
+                  <div className="tools">
+                    <details>
+                      <summary>
+                        {tr("Film et personnages", "Film and characters")}
+                      </summary>
+                      <div className="bar">
+                        {[
+                          ["title", tr("Titre", "Title")],
+                          ["series", tr("Série", "Series")],
+                          ["season", tr("Saison", "Season")],
+                          ["episode", tr("Épisode", "Episode")],
+                        ].map(([key, label]) => (
+                          <label key={key}>
+                            {label}
+                            <input
+                              disabled={busy}
+                              value={file[key] || ""}
+                              onChange={(e) =>
+                                metadata({ [key]: e.target.value })
+                              }
+                            />
+                          </label>
+                        ))}
+                        <label>
+                          {tr("Personnage ·", "Character ·")} {index + 1}
+                          <input
+                            disabled={busy}
+                            list="names"
+                            key={index + "-" + cues[index].speaker}
+                            defaultValue={cues[index].speaker || ""}
+                            onBlur={(e) => {
+                              if (
+                                e.target.value !== (cues[index].speaker || "")
+                              )
+                                edit("meta", index, {
+                                  speaker: e.target.value,
+                                });
+                            }}
+                          />
+                        </label>
+                        <datalist id="names">
+                          {characters.map((v) => (
+                            <option key={v}>{v}</option>
+                          ))}
+                        </datalist>
+                        <button
+                          disabled={
+                            busy ||
+                            mergeRules(prefs.gloss, related.rules) ===
+                              prefs.gloss
+                          }
+                          onClick={() => {
+                            setPrefs({
+                              ...prefs,
+                              gloss: mergeRules(prefs.gloss, related.rules),
+                            });
+                            notify(
+                              tr("Glossaire complété", "Glossary updated"),
+                            );
+                          }}
+                        >
+                          {tr(
+                            "Charger le glossaire de la série",
+                            "Load series glossary",
+                          )}
+                        </button>
+                        <button
+                          disabled={busy || !file.series || !source || !view}
+                          onClick={memory}
+                        >
+                          {tr(
+                            "Réutiliser les traductions verrouillées de la série",
+                            "Reuse locked translations from this series",
+                          )}
+                        </button>
+                      </div>
+                      <p className="hint">{characters.join(" · ")}</p>
+                    </details>
+                    <details>
+                      <summary>
+                        {tr("Comparer les modèles", "Compare models")}
+                      </summary>
+                      <div className="bar">
+                        {engines[engine].label} +{" "}
+                        <select
+                          aria-label={tr(
+                            "Modèle de comparaison",
+                            "Comparison model",
+                          )}
+                          disabled={busy}
+                          value={alternate}
+                          onChange={(e) => setAlternate(e.target.value)}
+                        >
+                          {Object.entries(engines).map(([k, m]) => (
+                            <option key={k} value={k}>
+                              {m.label}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          disabled={
+                            busy ||
+                            !sourceValid ||
+                            !source ||
+                            !view ||
+                            engine === alternate
+                          }
+                          onClick={compare}
+                        >
+                          {tr("Comparer le segment", "Compare segment")}{" "}
+                          {index + 1}
+                        </button>
+                      </div>
+                      <div className="variants">
+                        {choices
+                          .filter((c) => c.i === index && c.lang === view)
+                          .map((c) => (
+                            <article key={c.engine}>
+                              <b>{engines[c.engine].label}</b>
+                              <p dir="auto">{c.text}</p>
+                              <button
+                                disabled={busy || locked(index)}
+                                className="secondary"
+                                onClick={() => setText(index, c.text)}
+                              >
+                                {tr("Utiliser", "Use")}
+                              </button>
+                            </article>
+                          ))}
+                      </div>
+                    </details>
+                  </div>
+
+                  <div className="tools">
+                    <details>
+                      <summary>
+                        {tr("Révision ·", "Review ·")}{" "}
+                        {report.filter((r) => r.length).length}{" "}
+                        {tr("à vérifier", "to check")}
+                      </summary>
+                      <p className="hint">
+                        {tr(
+                          "Utilisez la recherche pour remplacer dans toute la traduction affichée.",
+                          "Use search to replace text across the current translation.",
+                        )}
+                      </p>
+                      <input
+                        placeholder={tr("Remplacer par…", "Replace with…")}
+                        value={replacement}
+                        onChange={(e) => setReplacement(e.target.value)}
+                      />
+                      <button
+                        className="secondary"
+                        disabled={
+                          busy || !query.trim() || !view || !results[view]
+                        }
+                        onClick={() => {
+                          if (
+                            confirm(
+                              tr(
+                                "Remplacer toutes les occurrences exactes de « ",
+                                "Replace all exact matches of « ",
+                              ) +
+                                query +
+                                " » ?",
+                            )
+                          ) {
+                            record();
+                            setResults((r) => ({
+                              ...r,
+                              [view]: r[view].map((v, i) =>
+                                locked(i)
+                                  ? v
+                                  : v.replaceAll(query, () => replacement),
+                              ),
+                            }));
+                          }
+                        }}
+                      >
+                        {tr("Tout remplacer", "Replace all")}
+                      </button>
+                      <button
+                        className="secondary"
+                        onClick={() =>
+                          save(
+                            new Blob([
+                              JSON.stringify(
+                                cues.map((c, i) => ({
+                                  id: c.id,
+                                  time: c.time,
+                                  issues: report[i],
+                                })),
+                                null,
+                                2,
+                              ),
+                            ]),
+                            "controle-" + view + ".json",
+                          )
+                        }
+                      >
+                        {tr("Rapport qualité", "Quality report")}
+                      </button>
+                    </details>
+                  </div>
+                  <div className="tabs">
+                    <span className="tab source-tab">
+                      {languages[source] || "Original"} <small>Source</small>
+                    </span>
+                    {selected.map((t) => (
+                      <button
+                        key={t}
+                        className={"tab " + (view === t ? "current" : "")}
+                        onClick={() => {
+                          setActive(t);
+                          follow.current = false;
+                          setPage(0);
+                        }}
+                      >
+                        {languages[t]}{" "}
+                        {complete.includes(t) ? (
+                          <Check size={13} />
+                        ) : (
+                          <small>
+                            {countTranslated(results[t])}/{cues.length}
+                          </small>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="review-toolbar">
+                    <div className="search-field">
+                      <Search size={15} />
+                      <input
+                        aria-label={tr(
+                          "Rechercher un sous-titre",
+                          "Search subtitles",
+                        )}
+                        placeholder={tr(
+                          "Rechercher un sous-titre…",
+                          "Search subtitles…",
+                        )}
+                        value={query}
+                        onChange={(e) => {
+                          setQuery(e.target.value);
+                          setPage(0);
+                        }}
+                      />
+                    </div>
+                    <select
+                      aria-label={tr(
+                        "Filtrer les sous-titres",
+                        "Filter subtitles",
+                      )}
+                      value={filter}
+                      onChange={(e) => {
+                        setFilter(e.target.value);
+                        setPage(0);
+                      }}
+                    >
+                      <option value="all">
+                        {tr("Tous les segments", "All segments")}
+                      </option>
+                      <option value="missing">
+                        {tr("À traduire", "Untranslated")}
+                      </option>
+                      <option value="quality">
+                        {tr("Toutes les alertes", "All warnings")}
+                      </option>
+                      <option value="review">
+                        {tr("À vérifier (lisibilité)", "Check readability")}
+                      </option>
+                    </select>
+                  </div>
+                  <div className="table-scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Timecode</th>
+                          <th>
+                            <span className="edit-heading">
+                              Original <Pencil size={12} />
+                            </span>
+                          </th>
+                          <th>
+                            {view
+                              ? languages[view]
+                              : tr("Traduction", "Translation")}
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {displayRows
+                          .slice(
+                            currentPage * pageSize,
+                            (currentPage + 1) * pageSize,
+                          )
+                          .map(({ cue: c, index: i }) => {
+                            const text = results[view]?.[i] || "",
+                              edited = c.text !== file.original[i];
+                            return (
+                              <tr
+                                key={i}
+                                className={index === i ? "picked" : ""}
+                                onFocus={() => selectIndex(i)}
+                              >
+                                <td>
+                                  <button
+                                    className="cue-id"
+                                    onClick={() => selectIndex(i)}
+                                  >
+                                    {c.scene ? "◆ " : ""}
+                                    {c.id} {c.speaker}
+                                  </button>
+                                  <code>{c.time.split(/\s+-->\s+/)[0]}</code>
+                                  <code className="endtime">
+                                    {c.time.split(/\s+-->\s+/)[1]}
+                                  </code>
+                                  {edited && (
+                                    <button
+                                      className="reset-cue"
+                                      disabled={busy}
+                                      title={tr(
+                                        "Restaurer le texte importé",
+                                        "Restore imported text",
+                                      )}
+                                      aria-label={
+                                        tr(
+                                          "Restaurer original ",
+                                          "Restore original ",
+                                        ) + c.id
+                                      }
+                                      onClick={() =>
+                                        changeSource(i, file.original[i])
+                                      }
+                                    >
+                                      <RotateCcw size={13} />{" "}
+                                      {tr("Restaurer", "Restore")}
+                                    </button>
+                                  )}
+                                  {view && source && (
+                                    <button
+                                      className="reset-cue"
+                                      disabled={
+                                        busy || !sourceValid || locked(i)
+                                      }
+                                      onClick={() => {
+                                        if (
+                                          !text ||
+                                          confirm(
+                                            tr(
+                                              "Remplacer cette traduction ?",
+                                              "Replace this translation?",
+                                            ),
+                                          )
+                                        )
+                                          start(false, i);
+                                      }}
+                                    >
+                                      {tr("Retraduire", "Retranslate")}
+                                    </button>
+                                  )}
+                                </td>
+                                <td>
+                                  <textarea
+                                    className={edited ? "source-edited" : ""}
+                                    aria-label={"Original " + c.id}
+                                    disabled={busy}
+                                    dir="auto"
+                                    rows={Math.max(
+                                      2,
+                                      Math.ceil(c.text.length / 45),
+                                    )}
+                                    value={c.text}
+                                    onChange={(e) =>
+                                      changeSource(i, e.target.value)
+                                    }
+                                  />
+                                  <Metric cue={c} text={c.text} />
+                                </td>
+                                <td>
+                                  {view && (isTranslated(text) || !busy) ? (
+                                    <>
+                                      <textarea
+                                        aria-label={
+                                          tr("Traduction ", "Translation ") +
+                                          c.id
+                                        }
+                                        dir="auto"
+                                        placeholder={tr(
+                                          "À traduire",
+                                          "Untranslated",
+                                        )}
+                                        rows={Math.max(
+                                          2,
+                                          Math.ceil(text.length / 45),
+                                        )}
+                                        value={text}
+                                        readOnly={!!locked(i)}
+                                        onChange={(e) =>
+                                          setText(i, e.target.value)
+                                        }
+                                      />
+                                      {text && (
+                                        <>
+                                          <button
+                                            className="reset-cue"
+                                            disabled={busy}
+                                            aria-pressed={!!locked(i)}
+                                            onClick={() =>
+                                              edit("meta", i, {
+                                                locks: locked(i)
+                                                  ? c.locks.filter(
+                                                      (k) => k !== view,
+                                                    )
+                                                  : [...(c.locks || []), view],
+                                              })
+                                            }
+                                          >
+                                            <Lock size={12} />
+                                            {locked(i)
+                                              ? tr("Déverrouiller", "Unlock")
+                                              : tr("Verrouiller", "Lock")}
+                                          </button>
+                                          <Metric cue={c} text={text} />
+                                          <small className="warning">
+                                            {report[i].join(" · ")}
+                                          </small>
+                                        </>
+                                      )}
+                                    </>
+                                  ) : (
+                                    <span className="placeholder pending-cue">
+                                      {busy
+                                        ? tr("En attente…", "Pending…")
+                                        : "—"}
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                      </tbody>
+                    </table>
+                    {!displayRows.length && (
+                      <p className="no-rows">
+                        {tr(
+                          "Aucun segment correspondant.",
+                          "No matching segments.",
+                        )}
+                      </p>
+                    )}
+                  </div>
+                  <div className="pagination">
+                    <small>
+                      {displayRows.length ? currentPage * pageSize + 1 : 0}–
+                      {Math.min(
+                        (currentPage + 1) * pageSize,
+                        displayRows.length,
+                      )}{" "}
+                      {tr("sur", "of")} {displayRows.length} segments
+                    </small>
+                    <div>
+                      <button
+                        className="icon-btn"
+                        aria-label={tr("Page précédente", "Previous page")}
+                        disabled={currentPage === 0}
+                        onClick={() => setPage(currentPage - 1)}
+                      >
+                        <ChevronLeft size={17} />
+                      </button>
+                      <span>
+                        {currentPage + 1}/{pageCount}
+                      </span>
+                      <button
+                        className="icon-btn"
+                        aria-label={tr("Page suivante", "Next page")}
+                        disabled={currentPage >= pageCount - 1}
+                        onClick={() => setPage(currentPage + 1)}
+                      >
+                        <ChevronRight size={17} />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="export-bar">
+                    <span>
+                      {complete.length === selected.length &&
+                      selected.length > 0 ? (
+                        <Check size={16} />
+                      ) : (
+                        <Languages size={16} />
+                      )}{" "}
+                      {doneCount}/{cues.length * selected.length} segments ·{" "}
+                      {complete.length}/{selected.length}{" "}
+                      {tr("langues", "languages")}
+                    </span>
+                    <button
+                      className="secondary"
+                      disabled={!complete.includes(view)}
+                      onClick={() => exportTrack(view)}
+                    >
+                      <Download size={16} /> {tr("Exporter", "Export")}{" "}
+                      {view?.toUpperCase()} .{format}
+                    </button>
+                  </div>
+                </>
+              )}
+            </section>
+          </div>
         </div>
-        </div><footer>
+        <footer>
           <span>
             SubCTRL <span className="version">v1.0.0</span>
           </span>
-          <span>Traduction sur votre appareil · Aucun compte requis</span>
+          <span>
+            {tr(
+              "Traduction sur votre appareil · Aucun compte requis",
+              "On-device translation · No account required",
+            )}
+          </span>
         </footer>
       </main>
     </>
