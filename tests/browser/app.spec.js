@@ -13,7 +13,7 @@ test('import, detect, themes and configuration',async({page})=>{
  await page.locator('input[type=file]').setInputFiles({name:'invalid.srt',mimeType:'text/plain',buffer:Buffer.from('bad file')});
  await expect(page.getByRole('alert')).toContainText('Sous-titre invalide');
 });
-test('real WASM translation and SRT/ZIP exports',async({page})=>{
+test('real WASM translation, exports and offline cache',async({page,context})=>{
  test.skip(!process.env.REAL_MODEL,'Set REAL_MODEL=1 to download the actual ONNX model and test inference.');
  test.setTimeout(300000);
  await page.goto('/');
@@ -24,4 +24,15 @@ test('real WASM translation and SRT/ZIP exports',async({page})=>{
  await expect(page.getByLabel('Traduction 1')).not.toHaveValue('Bonjour et bienvenue dans cette vidéo !');
  const dl=page.waitForEvent('download');await page.getByRole('button',{name:'Exporter EN .srt'}).click();expect((await dl).suggestedFilename()).toBe('exemple.en.srt');
  const zip=page.waitForEvent('download');await page.getByRole('button',{name:'ZIP',exact:true}).click();expect((await zip).suggestedFilename()).toBe('exemple-translations.zip');
+ const keys=await page.evaluate(async()=>{const cache=await caches.open('subctrl-models-v1');return (await cache.keys()).map(x=>x.url);});
+ console.log('Model cache keys:',keys);
+ expect(keys.some(x=>x.includes('encoder_model_quantized.onnx'))).toBeTruthy();
+ expect(keys.some(x=>x.includes('decoder_model_merged_quantized.onnx'))).toBeTruthy();
+ await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
+ await context.setOffline(true);
+ await page.reload();
+ await page.getByText('Essayer avec un fichier exemple').click();
+ await page.getByLabel('Moteur local').selectOption('wasm');
+ await page.getByRole('button',{name:'Traduire',exact:true}).click();
+ await expect(page.getByRole('status')).toContainText('Traduction terminée',{timeout:90000});
 });
