@@ -19,7 +19,7 @@ function App(){
  const [languageQuery,setLanguageQuery]=useState(''),[query,setQuery]=useState(''),[filter,setFilter]=useState('all'),[page,setPage]=useState(0);
  const input=useRef(null),worker=useRef(null),importId=useRef(0),follow=useRef(true);
  useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem('subctrl-theme',theme)},[theme]);
- async function refreshCache(){try{const keys=await caches.keys();if(!keys.includes(cacheName)){setCached([]);return;}const urls=(await (await caches.open(cacheName)).keys()).map(x=>new URL(x.url).pathname.toLowerCase());setCached(Object.entries(modelCatalog).filter(([,m])=>['encoder_model_quantized.onnx','decoder_model_merged_quantized.onnx'].every(f=>urls.some(path=>path.includes('/'+m.id.toLowerCase()+'/')&&path.endsWith('/'+f)))).map(([p])=>p));}catch{setCached([])}}
+ async function refreshCache(){try{const keys=await caches.keys();if(!keys.includes(cacheName)){setCached([]);return;}const urls=(await (await caches.open(cacheName)).keys()).map(x=>new URL(x.url).pathname.toLowerCase());setCached(Object.entries(modelCatalog).filter(([,m])=>['encoder_model_quantized.onnx','decoder_model_merged_quantized.onnx'].every(f=>urls.some(path=>path.includes('/'+m.id.toLowerCase()+'/resolve/'+(m.revision||'main').toLowerCase()+'/')&&path.endsWith('/'+f)))).map(([p])=>p));}catch{setCached([])}}
  useEffect(()=>{refreshCache();return()=>worker.current?.terminate()},[]);
  const cues=file?.cues||[],selected=targets.filter(t=>t!==source),view=selected.includes(active)?active:selected[0]||'';
  const complete=selected.filter(t=>completeTranslation(results[t],cues.length));

@@ -1,5 +1,5 @@
 import { franc } from 'franc-min';
-export const languages = {fr:'Français',en:'Anglais',es:'Espagnol',de:'Allemand',it:'Italien',pt:'Portugais (PT)',nl:'Néerlandais',ru:'Russe',zh:'Chinois',ar:'Arabe',uk:'Ukrainien',sv:'Suédois',fi:'Finnois',cs:'Tchèque',da:'Danois',vi:'Vietnamien',id:'Indonésien',hi:'Hindi',hu:'Hongrois',ro:'Roumain',ca:'Catalan',gl:'Galicien'};
+export const languages = {fr:'Français',en:'Anglais',es:'Espagnol',de:'Allemand',it:'Italien',pt:'Portugais',nl:'Néerlandais',ru:'Russe',zh:'Chinois',ar:'Arabe',uk:'Ukrainien',sv:'Suédois',fi:'Finnois',cs:'Tchèque',da:'Danois',vi:'Vietnamien',id:'Indonésien',hi:'Hindi',hu:'Hongrois',ro:'Roumain',ca:'Catalan',gl:'Galicien'};
 const iso = {fra:'fr',eng:'en',spa:'es',deu:'de',ita:'it',por:'pt',nld:'nl',rus:'ru',cmn:'zh',arb:'ar',ukr:'uk',swe:'sv',fin:'fi',ces:'cs',dan:'da',vie:'vi',ind:'id',hin:'hi',hun:'hu',ron:'ro',cat:'ca',glg:'gl'};
 const timing = /^\d{2,}:\d{2}:\d{2}[,.]\d{3}\s+-->\s+\d{2,}:\d{2}:\d{2}[,.]\d{3}(?:\s+.*)?$/;
 export function parseSrt(raw) {

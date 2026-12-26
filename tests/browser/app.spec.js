@@ -83,10 +83,10 @@ test('real Portuguese model with multiple targets',async({page})=>{
  await page.getByText('Essayer avec un fichier exemple').click();
  await page.getByLabel('Moteur local').selectOption('wasm');
  await page.getByLabel('Langues cibles').fill('portugais');
- await page.locator('.language').filter({hasText:'Portugais (PT)'}).click();
+ await page.locator('.language').filter({hasText:'Portugais'}).click();
  await page.getByRole('button',{name:'Traduire en 2 langues'}).click();
  await expect(page.getByRole('status')).toContainText('Traduction terminée',{timeout:270000});
- await page.locator('.tabs button').filter({hasText:'Portugais (PT)'}).click();
+ await page.locator('.tabs button').filter({hasText:'Portugais'}).click();
  await expect(page.getByLabel('Traduction 1')).toHaveValue(/bem.vind|vídeo/i);
  await expect(page.getByRole('button',{name:'Exporter PT .srt'})).toBeEnabled();
 });

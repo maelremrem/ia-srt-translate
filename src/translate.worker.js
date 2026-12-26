@@ -19,7 +19,7 @@ async function load(pair, requested) {
   }
   async function create(d) {
     emit('loading',{pair,device:d});
-    return pipeline('translation',model,{device:d,dtype:'q8',progress_callback:p=>{
+    return pipeline('translation',model,{device:d,dtype:'q8',revision:modelCatalog[pair].revision||'main',progress_callback:p=>{
       if(p.status==='progress'||p.status==='initiate'||p.status==='done') emit('download',{pair,file:p.file||'',progress:p.status==='done'?100:Math.max(0,Math.min(100,p.progress||0))});
     }});
   }

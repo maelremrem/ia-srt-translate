@@ -6,11 +6,13 @@ const sizes = {
  'en-ro':107.5
 };
 export const modelCatalog = Object.fromEntries(Object.entries(sizes).map(([pair,mb])=>[pair,{id:'Xenova/opus-mt-'+pair,mb}]));
-for(const [lang,tag] of Object.entries({pt:'pt_PT',ca:'ca',gl:'gl'})){
+for(const [lang,tag] of Object.entries({ca:'ca',gl:'gl'})){
  modelCatalog['en-'+lang]={id:'Xenova/opus-mt-en-ROMANCE',mb:113.11,prefix:'>>'+tag+'<< '};
  modelCatalog[lang+'-en']={id:'Xenova/opus-mt-ROMANCE-en',mb:113.11};
 }
 modelCatalog['ro-en']={id:'Xenova/opus-mt-ROMANCE-en',mb:113.11};
+modelCatalog['pt-en']={id:'Xenova/opus-mt-ROMANCE-en',mb:113.11};
+modelCatalog['en-pt']={id:'client-onnx-hub/opus-mt-tc-big-en-pt',revision:'9fd5fde23074f8b5d44e6525753db67c35792785',mb:348.2};
 export function route(source,target) {
  if(source===target) return [];
  const direct=source+'-'+target;

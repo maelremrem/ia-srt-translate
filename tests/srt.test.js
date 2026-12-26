@@ -14,8 +14,8 @@ import {languages,restoreStyle,cueMetrics} from '../src/srt.js';
 import {createWork,updateCue,invalidateCue,completeTranslation,uniqueModels} from '../src/models.js';
 test('every advertised language can route to every other',()=>{
  for(const a of Object.keys(languages))for(const b of Object.keys(languages))if(a!==b)assert.ok(route(a,b).length);
- assert.equal(modelCatalog['en-pt'].prefix,'>>pt_PT<< ');
- assert.equal(uniqueModels(['en-pt','en-ca','en-gl']).length,1);
+ assert.ok(modelCatalog['en-pt'].id.endsWith('opus-mt-tc-big-en-pt'));
+ assert.equal(uniqueModels(['en-pt','en-ca','en-gl']).length,2);
 });
 test('incremental work shares pivot and skips previously translated segments',()=>{
  const work=createWork('fr',['en','pt','ca'],['a','b','c'],{en:['edited','','already'],pt:['','translated','']});
