@@ -1,4 +1,8 @@
 import { test, expect } from "@playwright/test";
+import {TERMS_KEY,TERMS_VERSION} from "../../src/licenses.js";
+test.beforeEach(async({page})=>{
+ await page.addInitScript(({key,version})=>{if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify({version,mode:"personal"}))},{key:TERMS_KEY,version:TERMS_VERSION})
+});
 test("import, detect, themes and configuration", async ({ page }) => {
   await page.goto("/");
   await expect(
@@ -197,6 +201,7 @@ for (const engine of ["m2m", "nllb"])
     await page.goto("/");
     await page.getByText("Essayer avec un fichier exemple").click();
     await page.locator("#engine").selectOption(engine);
+    if(engine==="nllb")page.once("dialog",d=>d.accept());
     await page.getByLabel("Moteur local").selectOption("wasm");
     await page.getByRole("button", { name: "Traduire", exact: true }).click();
     await expect(
@@ -466,6 +471,7 @@ test("local Ollama protocol, review, scene boundaries and locked retranslations"
   page,
 }) => {
   const prompts = [];
+  await page.route("http://127.0.0.1:11434/api/show",async route=>route.fulfill({headers:{"Access-Control-Allow-Origin":"*"},json:{license:"Test model license"}}));
   await page.route("http://127.0.0.1:11434/api/generate", async (route) => {
     const req = route.request();
     if (req.method() === "OPTIONS")
@@ -493,6 +499,8 @@ test("local Ollama protocol, review, scene boundaries and locked retranslations"
   await page.getByLabel("Segment suivant").click();
   await page.getByText("Début de scène").click();
   await page.locator("#engine").selectOption("ollama");
+  await page.getByText("Consulter la licence Ollama",{exact:true}).click();
+  await page.getByLabel("J’ai vérifié les droits pour ce modèle et cet usage.").check();
   await page.locator("#context").selectOption("segment");
   await page.getByLabel(/Seconde passe/).check();
   page.once("dialog", (d) => d.accept());

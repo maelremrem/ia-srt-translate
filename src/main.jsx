@@ -1,3 +1,5 @@
+import {Terms, LicenseBadge, riskLabel} from "./Terms";
+import {TERMS_KEY, TERMS_VERSION, validTerms, requiredModels, checkPolicy, risk, engineRisk, engineIds, licenseRecords} from "./licenses";
 import { tr, setLocale, en } from "./i18n";
 import { Timeline, decode } from "./Timeline";
 import { Library, Models } from "./Library";
@@ -114,6 +116,23 @@ const englishNames = Object.fromEntries(
 function App() {
   const [locale, changeLocale] = useState(en ? "en" : "fr");
   const languages = en ? englishNames : frenchNames;
+  const [terms,setTerms]=useState(()=>{try{const v=JSON.parse(localStorage.getItem(TERMS_KEY));return validTerms(v)?v:null}catch{return null}})
+  const [termsOpen,openTerms]=useState(!terms)
+  const [ollamaReviewed,reviewOllama]=useState('')
+  const professional=terms?.mode==='professional'
+  function authorize(data){
+    const reason=checkPolicy(data,terms,ollamaReviewed)
+    if(reason){
+      setAuto(false)
+      if(reason==='terms')openTerms(true)
+      setError(reason==='professional'?tr('Mode professionnel : au moins un modèle sélectionné est non commercial ou sa licence ONNX est non confirmée. Consultez les conditions.','Professional mode: at least one selected model is non-commercial or its ONNX license is unconfirmed. See terms.'):reason==='ollama'?tr('Consultez et confirmez la licence du modèle Ollama dans les réglages.','Inspect and confirm the Ollama model license in settings.'):tr('Acceptez les conditions avant de continuer.','Accept the terms before continuing.'))
+      return false
+    }
+    if(requiredModels(data).some(id=>risk(id)==='restricted')&&!window.confirm(tr('NLLB-200 — CC BY-NC 4.0. Usage non commercial uniquement. Confirmez que votre utilisation est non commerciale.','NLLB-200 — CC BY-NC 4.0. Non-commercial use only. Confirm that your use is non-commercial.'))){setAuto(false);return false}
+    return true
+  }
+  function policyData(){return {terms,ollamaReviewed,restrictedConfirmed:true}}
+
   useEffect(() => {
     document.title = tr(
       "SubCTRL — Traduction de sous-titres",
@@ -127,6 +146,7 @@ function App() {
     [stats, setStats] = useState([]),
     [auto, setAuto] = useState(false);
   const { engine } = prefs;
+  useEffect(()=>{reviewOllama('')},[prefs.llm]);
   const [draft, setDraft] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem("subctrl-project"));
@@ -475,6 +495,7 @@ function App() {
     }
   }
   function extra(data, onDone) {
+    if(!authorize(data))return;
     const w = new Worker(new URL("./translate.worker.js", import.meta.url), {
       type: "module",
     });
@@ -517,10 +538,10 @@ function App() {
       }
       if (d.type === "cue") onDone(d);
     };
-    w.postMessage(data, data.audio ? [data.audio.buffer] : []);
+    w.postMessage({...data,...policyData()}, data.audio ? [data.audio.buffer] : []);
   }
   async function transcribe(f) {
-    if (!f || busy) return;
+    if (!f || busy || !authorize({transcription:true,diarize})) return;
     const token = ++job.current;
     setBusy(true);
     clearStatus();
@@ -894,6 +915,7 @@ function App() {
   function start(restart = false, only = null, benchmark = false) {
     if (!source || !selected.length || !sourceValid || busy) return;
     const chosen = only === null && !benchmark ? selected : [view];
+    if(!authorize({...prefs,source,targets:chosen}))return;
     const existing = benchmark
       ? {}
       : only !== null
@@ -1076,6 +1098,7 @@ function App() {
     };
     w.postMessage({
       ...prefs,
+      ...policyData(),
       characters,
       speakers: cues.map((c) => c.speaker),
       source,
@@ -1233,6 +1256,7 @@ function App() {
         {area === "models" && (
           <Models
             {...{ stats, busy, removeModel, inventory, status, stop, error }}
+            professional={professional}
             download={downloadModel}
             select={(engine) => {
               setPrefs({ ...prefs, engine });
@@ -1602,7 +1626,9 @@ function App() {
               <h2>
                 <Monitor size={19} /> {tr("Moteur local", "Local engine")}
               </h2>
-              <Settings {...{ prefs, setPrefs, cues, busy }} />
+              <Settings {...{ prefs, setPrefs, cues, busy, professional, ollamaReviewed, reviewOllama }} />
+              {engine==='marian'&&source&&selected.length>0&&<div className="license-route">{[...new Set(plan(source,selected).map(k=>modelCatalog[k].id))].map(id=><p key={id} className="hint">{id}<br/><LicenseBadge id={id}/></p>)}</div>}
+              <button className="terms-link" disabled={busy} onClick={()=>openTerms(true)}>{tr('Licences des modèles','Model licenses')} · {professional?tr('Professionnel','Professional'):tr('Personnel','Personal')}</button>
               <div hidden={engine === "ollama"}>
                 <div className="select-wrap">
                   <select
@@ -2027,7 +2053,7 @@ function App() {
                           onChange={(e) => setAlternate(e.target.value)}
                         >
                           {Object.entries(engines).map(([k, m]) => (
-                            <option key={k} value={k}>
+                            <option key={k} value={k} disabled={professional&&k!=="marian"&&engineRisk(k)!=="permissive"}>
                               {m.label}
                             </option>
                           ))}
@@ -2443,8 +2469,9 @@ function App() {
           </div>
         </div>
         <footer>
+          <button className="terms-link" disabled={busy} onClick={()=>openTerms(true)}>{tr("Conditions d’utilisation","Terms of use")}</button>
           <span>
-            SubCTRL <span className="version">v1.0.0</span>
+            SubCTRL <span className="version">v1.0.1</span>
           </span>
           <span>
             {tr(
@@ -2454,6 +2481,7 @@ function App() {
           </span>
         </footer>
       </main>
+      {termsOpen&&<Terms accepted={terms} locale={locale} setLanguage={code=>{setLocale(code);changeLocale(code)}} onClose={()=>openTerms(false)} onAccept={value=>{try{localStorage.setItem(TERMS_KEY,JSON.stringify(value))}catch{};setTerms(value);reviewOllama('');openTerms(false);if(value.mode==='professional'){setPrefs(p=>({...p,engine:'marian',refine:false}));setAlternate('marian')}}}/>}
     </>
   );
 }

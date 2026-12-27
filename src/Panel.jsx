@@ -1,8 +1,10 @@
+import {OllamaLicense} from "./Terms";
+import {engineRisk} from "./licenses";
 import { tr } from "./i18n";
 import React, { useEffect, useState } from "react";
 import { terms, engines } from "./studio";
 
-export function Settings({ prefs, setPrefs, cues, busy }) {
+export function Settings({ prefs, setPrefs, cues, busy, professional, ollamaReviewed, reviewOllama }) {
   const bind = (k) => ({
     value: prefs[k],
     onChange: (e) => setPrefs((p) => ({ ...p, [k]: e.target.value })),
@@ -23,15 +25,15 @@ export function Settings({ prefs, setPrefs, cues, busy }) {
       <label htmlFor="engine">{tr("Modèle", "Model")}</label>
       <select id="engine" {...bind("engine")}>
         {Object.entries(engines).map(([id, e]) => (
-          <option key={id} value={id}>
+          <option key={id} value={id} disabled={professional&&id!=="marian"&&engineRisk(id)!=="permissive"}>
             {id === "marian"
-              ? tr(e.label, "MarianMT · language pair")
-              : e.label}
+              ? tr("MarianMT · licence selon paire", "MarianMT · license varies by pair")
+              : (id==="nllb"?tr("NLLB-200 · non commercial","NLLB-200 · non-commercial"):e.label) + (id==="m2m"?tr(" · licence ONNX non déclarée"," · ONNX license undeclared"):id==="ollama"?tr(" · licence à vérifier"," · verify license"):"")}
           </option>
         ))}
       </select>
       <label>
-        <input type="checkbox" {...check("refine")} />{" "}
+        <input type="checkbox" disabled={professional} {...check("refine")} />{" "}
         {tr("Seconde passe via Ollama local", "Second pass with local Ollama")}
       </label>
       {prefs.engine === "ollama" || prefs.refine ? (
@@ -46,6 +48,7 @@ export function Settings({ prefs, setPrefs, cues, busy }) {
             aria-label={tr("Modèle Ollama", "Ollama model")}
             {...bind("llm")}
           />
+          <OllamaLicense key={prefs.llm} model={prefs.llm} reviewed={ollamaReviewed} onReview={reviewOllama}/>
           <select aria-label={tr("Registre", "Register")} {...bind("register")}>
             <option value="neutral">{tr("Neutre", "Neutral")}</option>
             <option value="informal">{tr("Tutoiement", "Informal")}</option>

@@ -1,6 +1,10 @@
-# SubCTRL v1.0.0
+# SubCTRL v1.0.1
 
 A private, browser-only SRT translator for Final Cut Pro and other video editors.
+
+## Model licenses
+
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for all 46 audited ONNX and upstream models, pinned revisions and official license links. On first use, accept the versioned bilingual terms and choose personal/non-commercial or professional mode. In professional mode the only translation route currently approved by the conservative filter is English → Portuguese (plus Whisper and PyAnnote for speech). The 42 missing conversion license declarations, NLLB and dynamic Ollama are blocked. Existing cached files are not proof of permission; pinning all audited revisions may trigger a fresh download. In personal mode check rights for the intended use before proceeding. Previously generated/imported text is not certified by the filter. Review the local Ollama license for the selected model before use.
 
 ## Usage
 

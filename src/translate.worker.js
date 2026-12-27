@@ -1,3 +1,4 @@
+import {checkPolicy,requiredModels,risk} from "./licenses.js";
 import { speech, speechModels } from "./speech.js";
 import {
   AutoProcessor,
@@ -91,6 +92,15 @@ self.onmessage = async ({ data }) => {
     scene: data.scenes?.[i],
   }));
   try {
+    const reason=checkPolicy(data,data.terms,data.ollamaReviewed);
+    if(reason || (requiredModels(data).some(id=>risk(id)==="restricted")&&!data.restrictedConfirmed))throw Error("Model license policy: "+(reason||"non-commercial confirmation required"));
+    if(requiredModels(data).includes("ollama")){
+      const response=await fetch("http://127.0.0.1:11434/api/show",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:data.llm}),redirect:"error",signal:AbortSignal.timeout(10000)});
+      if(!response.ok)throw Error("Ollama license check HTTP "+response.status);
+      const info=await response.json();
+      const license=typeof info.license==="string"?info.license:"";
+      if(license!==data.ollamaReviewed.license)throw Error("Ollama license metadata changed. Inspect and confirm the license again.");
+    }
     await configureCache();
     if (data.downloadModel) {
       const key = data.downloadModel;

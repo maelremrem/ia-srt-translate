@@ -1,3 +1,5 @@
+import {LicenseBadge} from "./Terms";
+import {risk, licenseRecords, modelUrl} from "./licenses";
 import { tr } from "./i18n";
 import React, { useEffect, useState } from "react";
 import { projects, previous, drop, imported } from "./projects";
@@ -145,6 +147,7 @@ export function Library({ open, newFile, download, current, remove }) {
   );
 }
 export function Models({
+  professional,
   stats,
   select,
   download,
@@ -214,8 +217,8 @@ export function Models({
               tr(" Mo utilisés par ce site", " MB used by this site")
             : ""}
         </span>
-        <button disabled={busy} onClick={() => select(fast ? "m2m" : "marian")}>
-          {tr("Suggestion ·", "Recommended ·")} {fast ? "M2M100" : "MarianMT"}
+        <button disabled={busy} onClick={() => select(fast&&!professional ? "m2m" : "marian")}>
+          {tr("Suggestion ·", "Recommended ·")} {fast&&!professional ? "M2M100" : "MarianMT"}
         </button>
       </div>
       <p className="hint">
@@ -251,6 +254,8 @@ export function Models({
                   ? tr(" · non commercial", " · non-commercial")
                   : ""}
               </b>
+              <LicenseBadge id={v.id}/>
+              <a href={modelUrl(v.id,licenseRecords[v.id].revision)} target="_blank" rel="noopener noreferrer">{tr("Licence / source","License / source")}</a>
               <span>
                 {info?.weights >= (k === "speakers" ? 1 : 2)
                   ? tr("En cache", "Cached")
@@ -263,11 +268,11 @@ export function Models({
                     tr(" Mo mesurés", " MB measured")}
               </span>
               {["nllb", "m2m"].includes(k) && (
-                <button disabled={busy} onClick={() => select(k)}>
+                <button disabled={busy||(professional&&risk(v.id)!=="permissive")} onClick={() => select(k)}>
                   {tr("Choisir", "Select")}
                 </button>
               )}
-              <button disabled={busy} onClick={() => download(k)}>
+              <button disabled={busy||(professional&&risk(v.id)!=="permissive")} onClick={() => download(k)}>
                 {tr("Télécharger", "Download")}
               </button>
               {inventory.includes(v.id) && (

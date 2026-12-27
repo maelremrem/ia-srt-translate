@@ -1,3 +1,4 @@
+import audit from './model-audit.json' with {type:'json'}
 const sizes = {
  'fr-en':107.47,'en-fr':107.47,'en-es':113.11,'es-en':113.11,'en-de':106.02,'de-en':106.02,'en-it':128.57,'it-en':128.92,'fr-es':123.21,'fr-de':109.16,'es-fr':123.21,'de-fr':109.16,
  'en-nl':115.2,'nl-en':115.2,'en-ru':110.56,'ru-en':110.56,'en-zh':113.11,'zh-en':113.11,'en-ar':110.85,'ar-en':110.88,
@@ -13,6 +14,7 @@ for(const [lang,tag] of Object.entries({ca:'ca',gl:'gl'})){
 modelCatalog['ro-en']={id:'Xenova/opus-mt-ROMANCE-en',mb:113.11};
 modelCatalog['pt-en']={id:'Xenova/opus-mt-ROMANCE-en',mb:113.11};
 modelCatalog['en-pt']={id:'client-onnx-hub/opus-mt-tc-big-en-pt',revision:'9fd5fde23074f8b5d44e6525753db67c35792785',mb:348.2};
+for(const spec of Object.values(modelCatalog))spec.revision=audit[spec.id].revision;
 export function route(source,target) {
  if(source===target) return [];
  const direct=source+'-'+target;
