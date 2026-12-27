@@ -2469,7 +2469,11 @@ function App() {
           </div>
         </div>
         <footer>
-          <button className="terms-link" disabled={busy} onClick={()=>openTerms(true)}>{tr("Conditions d’utilisation","Terms of use")}</button>
+          <div className="footer-legal">
+            <a className="terms-link" href="./LICENSE.txt" target="_blank" rel="noopener noreferrer">{tr("Licence GPLv3", "GPLv3 license")}</a>
+            <a className="terms-link" href={__SUBCTRL_SOURCE_URL__} target="_blank" rel="noopener noreferrer">{tr("Code source","Source code")}</a>
+            <button className="terms-link" disabled={busy} onClick={()=>openTerms(true)}>{tr("Conditions d’utilisation","Terms of use")}</button>
+          </div>
           <span>
             SubCTRL <span className="version">v1.0.1</span>
           </span>

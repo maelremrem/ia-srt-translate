@@ -31,3 +31,18 @@ test('versioned bilingual terms, all sources, professional blocking and persiste
  await click
  await expect(download).toBeEnabled()
 })
+
+test('software license is linked in the terms and footer', async ({page,request})=>{
+ await page.goto('/')
+ const dialog=page.getByRole('dialog')
+ await expect(dialog.getByRole('link',{name:'Licence GPLv3'})).toHaveAttribute('href','./LICENSE.txt')
+ const license=await request.get('/LICENSE.txt')
+ expect(license.ok()).toBeTruthy()
+ expect(await license.text()).toContain('GNU GENERAL PUBLIC LICENSE')
+ await dialog.getByLabel(/J’ai lu ces conditions/).check()
+ await dialog.getByRole('button',{name:'Accepter et continuer'}).click()
+ await expect(page.locator('footer').getByRole('link',{name:'Licence GPLv3'})).toHaveAttribute('href','./LICENSE.txt')
+ await expect(page.locator('footer').getByRole('link',{name:'Code source'})).toHaveAttribute('href',/https:\/\/github\.com\/maelremrem\/ia-srt-translate\/tree\//)
+ await page.getByLabel('Interface').selectOption('en')
+ await expect(page.locator('footer').getByRole('link',{name:'GPLv3 license'})).toBeVisible()
+})

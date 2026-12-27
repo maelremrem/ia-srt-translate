@@ -8,6 +8,7 @@ const ortDir = 'node_modules/onnxruntime-web/dist';
 const runtime = () => ({
   name:'local-ort-and-offline',
   configureServer(server){
+    server.middlewares.use('/LICENSE.txt',(_req,res)=>{res.setHeader('Content-Type','text/plain; charset=utf-8');res.end(readFileSync('LICENSE'));});
     server.middlewares.use('/ort/',(req,res,next)=>{
       const name=req.url.slice(1).split('?')[0];
       if(!/^ort-wasm-simd-threaded(?:\.jsep)?\.(?:wasm|mjs)$/.test(name))return next();
@@ -17,6 +18,7 @@ const runtime = () => ({
   },
   closeBundle(){
     const out='dist';
+    copyFileSync('LICENSE',join(out,'LICENSE.txt'));
     mkdirSync(join(out,'ort'),{recursive:true});
     for(const f of readdirSync(ortDir).filter(f=>/^ort-wasm-simd-threaded(?:\.jsep)?\.(?:wasm|mjs)$/.test(f)))copyFileSync(join(ortDir,f),join(out,'ort',f));
     for(const width of [192,512])writeFileSync(join(out,'icon'+width+'.png'),new Resvg(readFileSync('public/favicon.svg'),{fitTo:{mode:'width',value:width}}).render().asPng());
@@ -29,4 +31,4 @@ self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise
 self.addEventListener('fetch',e=>{if(e.request.method!=='GET'||!e.request.url.startsWith(self.registration.scope))return;e.respondWith(caches.open(CACHE).then(async c=>{if(e.request.mode==='navigate'){try{return await fetch(e.request)}catch{return await c.match('./index.html')}}return (await c.match(e.request))||fetch(e.request)}))});`);
   }
 });
-export default defineConfig({base:'./',plugins:[react(),runtime()],worker:{format:'es'},build:{target:'es2022'}});
+export default defineConfig({base:'./',define:{__SUBCTRL_SOURCE_URL__:JSON.stringify('https://github.com/maelremrem/ia-srt-translate/tree/'+(process.env.GITHUB_SHA||'main'))},plugins:[react(),runtime()],worker:{format:'es'},build:{target:'es2022'}});
